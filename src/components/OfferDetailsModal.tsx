@@ -8,6 +8,7 @@ import {
   Globe,
   Plane,
 } from 'lucide-react';
+import { buildRealBookingLinks } from '../data/brazilAviation';
 import { getDestinationVisual } from '../data/destinationVisuals';
 import type { FlightOpportunity, PurchaseOutcome } from '../types/viaia';
 import { LightDismissDialog } from './LightDismissDialog';
@@ -64,7 +65,18 @@ export const OfferDetailsModal: React.FC<OfferDetailsModalProps> = ({
   if (!opportunity) return null;
 
   const visual = getDestinationVisual(opportunity.destinationCode);
-  const links = opportunity.bookingLinks;
+  // Recalcula sempre os links oficiais brasileiros (LATAM/GOL/Azul + Google Voos/Kayak BR/Skyscanner BR),
+  // garantindo que nunca redirecione para sites estrangeiros mesmo em conversas antigas em cache.
+  const links = buildRealBookingLinks({
+    origin: opportunity.originAirport,
+    destination: opportunity.destinationCode,
+    departureDateIso: opportunity.departureDateIso,
+    returnDateIso: opportunity.returnDateIso,
+    passengers: opportunity.passengers,
+    airlineCode: opportunity.airlineCode,
+    directOnly: opportunity.isDirect,
+    liveExternalUrl: opportunity.bookingLinks?.googleFlightsUrl,
+  });
 
   const handleClose = () => {
     setHasRedirected(false);
@@ -226,7 +238,7 @@ export const OfferDetailsModal: React.FC<OfferDetailsModalProps> = ({
                 className="mini-pill"
                 onClick={() => handleOpenExternal(links.googleFlightsUrl)}
               >
-                Google Flights <ExternalLink size={11} />
+                Google Voos <ExternalLink size={11} />
               </button>
               <button
                 type="button"
@@ -240,7 +252,7 @@ export const OfferDetailsModal: React.FC<OfferDetailsModalProps> = ({
                 className="mini-pill"
                 onClick={() => handleOpenExternal(links.skyscannerUrl)}
               >
-                Skyscanner <ExternalLink size={11} />
+                Skyscanner BR <ExternalLink size={11} />
               </button>
               <button
                 type="button"

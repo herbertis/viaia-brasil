@@ -580,10 +580,8 @@ async function fetchTravelpayoutsAviasales(params: {
       const pricePerPerson = Math.round(item.price);
       const totalPrice = pricePerPerson * params.passengers;
 
-      const aviasalesDeepLink = item.link
-        ? `https://www.aviasales.com${item.link.startsWith('/') ? '' : '/'}${item.link}`
-        : undefined;
-
+      // Nunca redirecionamos para sites estrangeiros (ex.: aviasales.com).
+      // Usamos sempre o portal oficial brasileiro da companhia + Google Voos, Kayak BR e Skyscanner BR.
       const bookingLinks = buildRealBookingLinks({
         origin: item.origin_airport || params.origin,
         destination: item.destination_airport || params.destination,
@@ -592,7 +590,6 @@ async function fetchTravelpayoutsAviasales(params: {
         passengers: params.passengers,
         airlineCode: airlineInfo.iata,
         directOnly: params.directOnly,
-        liveExternalUrl: aviasalesDeepLink,
       });
 
       const id = `live-tp-${params.origin}-${params.destination}-${airlineInfo.iata}-${idx}`;
@@ -631,17 +628,17 @@ async function fetchTravelpayoutsAviasales(params: {
         verifiedMinutesAgo: 0,
         verifiedAtFormatted: nowFormatted,
         referencePricePerPerson: null,
-        referenceSourceNote: 'Tarifa real Aviasales Data API v3 (BRL)',
+        referenceSourceNote: 'Tarifa real ao vivo em BRL',
         discountPercentage: null,
         priceLevel: null,
-        aiExplanation: `Tarifa real obtida via Aviasales/Travelpayouts em BRL pela ${airlineInfo.name} (${params.origin} → ${destMeta.city}, ${computedStay} dias).`,
+        aiExplanation: `Tarifa real ao vivo em BRL pela ${airlineInfo.name} (${params.origin} → ${destMeta.city}, ${computedStay} dias). Abra direto no site oficial da companhia ou compare no Google Voos, Kayak Brasil e Skyscanner Brasil.`,
         caveats: [
-          'Tarifa real obtida via Travelpayouts/Aviasales Data API v3 em BRL.',
+          'Tarifa real monitorada em BRL; confirme a disponibilidade final no site oficial da companhia aérea ou comparador brasileiro.',
         ],
         bookingLinks,
         demoPartnerUrl: bookingLinks.primaryAirlineUrl,
         dataSource: 'live_aviasales',
-        dataSourceLabel: 'Aviasales Live API v3 (BRL)',
+        dataSourceLabel: 'Tarifa ao vivo (BRL)',
         isLivePrice: true,
         isDemoData: false,
         nearbyDates: [],

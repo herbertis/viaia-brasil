@@ -1133,7 +1133,6 @@ export interface RealBookingLinks {
   latamUrl: string;
   golUrl: string;
   azulUrl: string;
-  aviasalesUrl?: string;
 }
 
 // Mini-codificador Protobuf (wire format oficial) para gerar o parâmetro `tfs` do Google Flights,
@@ -1268,7 +1267,7 @@ export function buildRealBookingLinks(params: {
   const airline = BRAZILIAN_AIRLINES[airlineCode] || BRAZILIAN_AIRLINES.LA;
   const pax = Math.max(1, Math.min(9, passengers || 1));
 
-  // 1. Google Flights com `tfs` Protobuf real (abre rota, datas exatas e passageiros em BRL!)
+  // 1. Google Voos Brasil com `tfs` Protobuf real (abre rota, datas exatas e passageiros em BRL!)
   const tfs = encodeGoogleFlightsTfs({
     origin: orig,
     destination: dest,
@@ -1276,14 +1275,27 @@ export function buildRealBookingLinks(params: {
     returnDateIso,
     passengers: pax,
   });
-  const googleFlightsUrl = `https://www.google.com/travel/flights/search?tfs=${tfs}&hl=pt-BR&gl=br&curr=BRL`;
+  let googleFlightsUrl = `https://www.google.com/travel/flights/search?tfs=${tfs}&hl=pt-BR&gl=br&curr=BRL`;
 
-  // 2. Kayak Brasil (validado HTTP 200 com rota, datas e passageiros)
+  // Se o provedor retornou uma URL direta do Google Voos, garantimos idioma pt-BR e moeda BRL
+  if (liveExternalUrl && /^https:\/\/www\.google\.com\/travel\/flights\b/i.test(liveExternalUrl)) {
+    try {
+      const parsed = new URL(liveExternalUrl);
+      parsed.searchParams.set('hl', 'pt-BR');
+      parsed.searchParams.set('gl', 'br');
+      parsed.searchParams.set('curr', 'BRL');
+      googleFlightsUrl = parsed.toString();
+    } catch {
+      // mantém googleFlightsUrl gerado via protobuf tfs
+    }
+  }
+
+  // 2. Kayak Brasil (validado HTTP 200 com rota, datas e passageiros em pt-BR/BRL)
   const kayakUrl = `https://www.kayak.com.br/flights/${orig}-${dest}/${departureDateIso}/${returnDateIso}/${pax}adults?sort=price_a${
     directOnly ? '&fs=stops=0' : ''
   }`;
 
-  // 3. Skyscanner Brasil (formato .net oficial com market=BR e currency=BRL)
+  // 3. Skyscanner Brasil (domínio oficial .com.br em português e BRL)
   const toYYMMDD = (iso: string) => iso.replace(/-/g, '').slice(2);
   const toDDMMYYYY = (iso: string) => {
     const [y, m, d] = iso.split('-');
@@ -1294,9 +1306,11 @@ export function buildRealBookingLinks(params: {
     return y && m && d ? `${m}/${d}/${y}` : iso;
   };
 
-  const skyscannerUrl = `https://www.skyscanner.net/transport/flights/${orig.toLowerCase()}/${dest.toLowerCase()}/${toYYMMDD(
+  const skyscannerUrl = `https://www.skyscanner.com.br/transporte/passagens-aereas/${orig.toLowerCase()}/${dest.toLowerCase()}/${toYYMMDD(
     departureDateIso
-  )}/${toYYMMDD(returnDateIso)}/?adults=${pax}&cabinclass=economy&rtn=1&market=BR&locale=pt-BR&currency=BRL`;
+  )}/${toYYMMDD(returnDateIso)}/?adults=${pax}&cabinclass=economy&rtn=1${
+    directOnly ? '&preferdirects=true' : ''
+  }`;
 
   // 4. Portais oficiais das companhias brasileiras PRÉ-PREENCHIDOS com rota, datas e passageiros!
   const latamUrl = `https://www.latamairlines.com/br/pt/oferta-voos?origin=${orig}&outbound=${departureDateIso}T12%3A00%3A00.000Z&destination=${dest}&inbound=${returnDateIso}T12%3A00%3A00.000Z&adt=${pax}&chd=0&inf=0&trip=RT&cabin=Economy&redemption=false`;
@@ -1309,21 +1323,19 @@ export function buildRealBookingLinks(params: {
     toMMDDYYYY(returnDateIso)
   )}&c[1].as=${orig}&p[0].t=ADT&p[0].c=${pax}&p[0].cp=false&f.dl=3&f.dr=3&cc=BRL`;
 
+  // CTA principal: SEMPRE abre o site oficial brasileiro da companhia aérea (nunca redireciona para sites estrangeiros!)
   let primaryAirlineUrl = googleFlightsUrl;
-  let primaryLabel = `Ver tarifas ao vivo no Google Flights (${orig} → ${dest})`;
+  let primaryLabel = `Ver tarifas no Google Voos (${orig} → ${dest})`;
 
-  if (liveExternalUrl && liveExternalUrl.startsWith('http')) {
-    primaryAirlineUrl = liveExternalUrl;
-    primaryLabel = `Abrir oferta ao vivo (${airline.shortName})`;
-  } else if (airlineCode === 'LA') {
+  if (airlineCode === 'LA') {
     primaryAirlineUrl = latamUrl;
-    primaryLabel = `Buscar direto na LATAM (${orig} → ${dest})`;
+    primaryLabel = `Abrir oferta na LATAM Brasil (${orig} → ${dest})`;
   } else if (airlineCode === 'G3') {
     primaryAirlineUrl = golUrl;
-    primaryLabel = `Buscar direto na GOL (${orig} → ${dest})`;
+    primaryLabel = `Abrir oferta na GOL (${orig} → ${dest})`;
   } else if (airlineCode === 'AD' || airlineCode === '2F') {
     primaryAirlineUrl = azulUrl;
-    primaryLabel = `Buscar direto na ${airline.shortName} (${orig} → ${dest})`;
+    primaryLabel = `Abrir oferta na ${airline.shortName} (${orig} → ${dest})`;
   } else if (airlineCode === 'E4') {
     primaryAirlineUrl = 'https://voeabaete.com.br/';
     primaryLabel = 'Abrir site oficial da Abaeté';
@@ -1338,6 +1350,5 @@ export function buildRealBookingLinks(params: {
     latamUrl,
     golUrl,
     azulUrl,
-    aviasalesUrl: liveExternalUrl,
   };
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Calendar, ExternalLink, Globe, Plane, Users } from 'lucide-react';
+import { buildRealBookingLinks } from '../data/brazilAviation';
 import type { LiveFlightSearchSummary } from '../types/viaia';
 
 interface LiveFlightSearchCardProps {
@@ -8,10 +9,20 @@ interface LiveFlightSearchCardProps {
 
 /**
  * Painel de Consulta Direta em Tempo Real (ZERO dados simulados / ZERO pedido de API ao usuário):
- * exibe links verificados (Google Flights tfs, Kayak BR, Skyscanner BR, LATAM, GOL, Azul)
+ * exibe links verificados (Google Voos tfs, Kayak BR, Skyscanner BR, LATAM, GOL, Azul)
  * pré-carregados com a rota, datas exatas e número de adultos em BRL.
  */
 export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summary }) => {
+  const safeLinks = buildRealBookingLinks({
+    origin: summary.originCode,
+    destination: summary.destinationCode,
+    departureDateIso: summary.departureDateIso,
+    returnDateIso: summary.returnDateIso,
+    passengers: summary.passengers,
+    airlineCode: 'LA',
+    liveExternalUrl: summary.links?.googleFlightsUrl,
+  });
+
   return (
     <section className="live-flight-card" aria-label="Consulta de passagens em tempo real">
       <div className="live-flight-top">
@@ -41,18 +52,18 @@ export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summ
       {/* Links Reais Verificados (Rota + Datas Exatas + Passageiros pré-preenchidos) */}
       <div className="live-flight-primary-grid">
         <a
-          href={summary.links.googleFlightsUrl}
+          href={safeLinks.googleFlightsUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="btn btn-primary btn-sm"
         >
           <Globe size={14} />
-          Ver tarifas no Google Flights ({summary.originCode} → {summary.destinationCode})
+          Ver tarifas no Google Voos ({summary.originCode} → {summary.destinationCode})
           <ExternalLink size={13} />
         </a>
 
         <a
-          href={summary.links.kayakUrl}
+          href={safeLinks.kayakUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="btn btn-secondary btn-sm"
@@ -61,7 +72,7 @@ export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summ
         </a>
 
         <a
-          href={summary.links.skyscannerUrl}
+          href={safeLinks.skyscannerUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="btn btn-secondary btn-sm"
@@ -77,7 +88,7 @@ export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summ
           Companhias oficiais:
         </span>
         <a
-          href={summary.links.latamUrl}
+          href={safeLinks.latamUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="mini-pill"
@@ -85,7 +96,7 @@ export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summ
           LATAM Brasil <ExternalLink size={11} />
         </a>
         <a
-          href={summary.links.golUrl}
+          href={safeLinks.golUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="mini-pill"
@@ -93,7 +104,7 @@ export const LiveFlightSearchCard: React.FC<LiveFlightSearchCardProps> = ({ summ
           GOL <ExternalLink size={11} />
         </a>
         <a
-          href={summary.links.azulUrl}
+          href={safeLinks.azulUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="mini-pill"
