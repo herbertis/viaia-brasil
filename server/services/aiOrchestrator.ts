@@ -215,51 +215,66 @@ async function invokeFirstAvailableLLM(
 } | null> {
   const secrets = loadIntegrationSecrets();
 
+  type LLMResult = {
+    provider: AIProviderId;
+    providerLabel: string;
+    model: string;
+    text: string;
+    latencyMs: number;
+  };
+
+  const validateText = (text: string): string => {
+    if (!text) throw new Error('Resposta vazia');
+    if (expectJson) {
+      const parsed = extractJsonObject(text);
+      if (!parsed || !parsed.assistantReply) {
+        throw new Error('JSON incompleto do LLM');
+      }
+    }
+    return text;
+  };
+
+  const racers: Array<Promise<LLMResult>> = [];
+
   // 1. Google Gemini (Google AI Studio)
   if (secrets.geminiApiKey) {
     const t0 = Date.now();
-    try {
-      const res = await callGemini(
+    racers.push(
+      callGemini(
         secrets.geminiApiKey,
         secrets.geminiModel,
         systemPrompt,
         userPrompt,
         expectJson
-      );
-      return {
-        provider: 'gemini',
+      ).then((res) => ({
+        provider: 'gemini' as const,
         providerLabel: 'Google Gemini',
         model: res.model,
-        text: res.text,
+        text: validateText(res.text),
         latencyMs: Date.now() - t0,
-      };
-    } catch {
-      // fallback to next provider in chain
-    }
+      }))
+    );
   }
 
-  // 2. Groq Cloud (Opcional — Llama 3.3 Grátis)
+  // 2. Groq Cloud (ultra-rápido ~0.6s–1.5s)
   if (secrets.groqApiKey) {
     const t0 = Date.now();
-    try {
-      const res = await callOpenAICompatible({
+    racers.push(
+      callOpenAICompatible({
         endpoint: 'https://api.groq.com/openai/v1/chat/completions',
         apiKey: secrets.groqApiKey,
         model: secrets.groqModel,
         systemPrompt,
         userPrompt,
         expectJson,
-      });
-      return {
-        provider: 'groq',
+      }).then((res) => ({
+        provider: 'groq' as const,
         providerLabel: 'Groq Cloud',
         model: res.model,
-        text: res.text,
+        text: validateText(res.text),
         latencyMs: Date.now() - t0,
-      };
-    } catch {
-      // fallback to Workers AI / NLU
-    }
+      }))
+    );
   }
 
   // 3. Cloudflare Workers AI Nativo (Llama 3.3 70B — 100% Grátis na borda Cloudflare!)
@@ -273,21 +288,26 @@ async function invokeFirstAvailableLLM(
   ).__VIAIA_CF_AI__;
   if (cfAi) {
     const t0 = Date.now();
-    try {
-      const res = await cfAi(systemPrompt, userPrompt);
-      return {
-        provider: 'gemini',
+    racers.push(
+      cfAi(systemPrompt, userPrompt).then((res) => ({
+        provider: 'gemini' as const,
         providerLabel: 'Cloudflare Workers AI',
         model: res.model,
-        text: res.text,
+        text: validateText(res.text),
         latencyMs: Date.now() - t0,
-      };
-    } catch {
-      // fallback to NLU
-    }
+      }))
+    );
   }
 
-  return null;
+  if (racers.length === 0) return null;
+
+  // Corrida paralela (Promise.any): retorna a PRIMEIRA resposta válida mais rápida
+  // sem desperdiçar 7–14s esperando timeouts sequenciais!
+  try {
+    return await Promise.any(racers);
+  } catch {
+    return null;
+  }
 }
 
 function mergeCriteriaSafely(
