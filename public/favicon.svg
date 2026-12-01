@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="viaiaBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0071E3" />
+      <stop offset="55%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#14B8A6" />
+    </linearGradient>
+    <linearGradient id="viaiaWing" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E0F7FA" />
+    </linearGradient>
+  </defs>
+  <!-- Squircle iOS/macOS -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#viaiaBg)" />
+  <!-- Sutil halo superior -->
+  <ellipse cx="24" cy="14" rx="22" ry="11" fill="#FFFFFF" opacity="0.14" />
+  <!-- Monograma V aerodinâmico em asa ascendente -->
+  <path
+    d="M16 22.5L29.6 46.8C30.4 48.2 32.4 48.2 33.2 46.8L48.5 18.8C49.1 17.7 47.9 16.5 46.8 17.2L31.9 26.8L20.1 19.6C18.1 18.4 14.9 20.5 16 22.5Z"
+    fill="url(#viaiaWing)"
+  />
+  <!-- Centelha minimalista de IA -->
+  <path
+    d="M32 10.5L33.4 14.6L37.5 16L33.4 17.4L32 21.5L30.6 17.4L26.5 16L30.6 14.6L32 10.5Z"
+    fill="#FFFFFF"
+  />
+</svg>

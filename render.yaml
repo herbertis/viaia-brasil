@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: viaia-brasil
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm run start:server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: SERPAPI_API_KEY
+        sync: false
+      - key: TRAVELPAYOUTS_API_TOKEN
+        sync: false
+      - key: VIAIA_ADMIN_PIN
+        sync: false
