@@ -474,6 +474,7 @@ textarea.prompt-input::placeholder {
 .turn-user {
   display: flex;
   justify-content: flex-end;
+  scroll-margin-top: 84px;
   animation: turn-rise 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
@@ -6879,5 +6880,154 @@ textarea.prompt-input {
   .weather-forecast-grid,
   .seat-specs-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================================
+   GALERIA EDITORIAL 2 FOTOS POR LOCAL + HIDRATAÇÃO PROGRESSIVA + SCROLL FAB
+   ============================================================================ */
+
+.dest-visual-showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+}
+
+.dest-showcase-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.8rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  animation: turn-rise 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dest-showcase-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.dest-showcase-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.dest-showcase-city {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+}
+
+.dest-showcase-season {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.dest-showcase-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--accent-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.dest-showcase-cta:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-primary);
+  transform: translateY(-1px);
+}
+
+.photo-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.inline-hydrating-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  align-self: flex-start;
+  padding: 0.52rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+  animation: turn-rise 0.3s ease both;
+}
+
+.inline-hydrating-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  box-shadow: 0 0 10px var(--accent-primary);
+  animation: viaiaHydratePulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes viaiaHydratePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+.scroll-bottom-fab {
+  position: fixed;
+  bottom: 7.4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 180ms ease, border-color 180ms ease;
+}
+
+.scroll-bottom-fab:hover {
+  border-color: var(--accent-primary);
+  transform: translateX(-50%) translateY(-2px);
+}
+
+@media (max-width: 560px) {
+  .photo-pair-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dest-showcase-group {
+    padding: 0.65rem;
+  }
+
+  .scroll-bottom-fab {
+    bottom: 6.4rem;
   }
 }

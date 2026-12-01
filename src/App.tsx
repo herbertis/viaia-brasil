@@ -251,19 +251,17 @@ export function App() {
   }, [lastUserMsgId]);
 
   useEffect(() => {
-    if (!hasConversation) {
-      setShowScrollBottom(false);
-      return;
-    }
+    if (!hasConversation) return;
     const updateScrollBtn = () => {
       const distFromBottom =
         document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
       setShowScrollBottom(distFromBottom > 320);
     };
-    updateScrollBtn();
+    const raf = window.requestAnimationFrame(updateScrollBtn);
     window.addEventListener('scroll', updateScrollBtn, { passive: true });
     window.addEventListener('resize', updateScrollBtn, { passive: true });
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('scroll', updateScrollBtn);
       window.removeEventListener('resize', updateScrollBtn);
     };
@@ -808,11 +806,19 @@ export function App() {
                 });
                 if (fetched) finalBundle = fetched;
               } else if (finalBundle && primaryFlight && primaryFlight.pricePerPerson > 0) {
+                const pax = primaryFlight.passengers || finalBundle.passengers || 2;
+                const hotelTotal = finalBundle.flightPlusHotelEstimate?.hotelTotal || 0;
+                const packageTotal = primaryFlight.pricePerPerson * pax + hotelTotal;
                 finalBundle = {
                   ...finalBundle,
-                  bestFlightPerPerson: primaryFlight.pricePerPerson,
                   nights: primaryFlight.stayDays || finalBundle.nights,
-                  passengers: primaryFlight.passengers || finalBundle.passengers,
+                  passengers: pax,
+                  flightPlusHotelEstimate: {
+                    flightPerPerson: primaryFlight.pricePerPerson,
+                    hotelTotal,
+                    packageTotal,
+                    packagePerPerson: Math.round(packageTotal / Math.max(1, pax)),
+                  },
                 };
               }
 
