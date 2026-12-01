@@ -211,7 +211,7 @@ async function invokeFirstAvailableLLM(
 } | null> {
   const secrets = loadIntegrationSecrets();
 
-  // 1. Google Gemini (AI Studio / Netlify AI Gateway)
+  // 1. Google Gemini (Google AI Studio)
   if (secrets.geminiApiKey) {
     const t0 = Date.now();
     try {
@@ -547,11 +547,11 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
     }
   }
 
-  // Ponte automática para a IA em nuvem ViaIA (Netlify AI Gateway · Gemini real) quando rodando
+  // Ponte automática para a IA em nuvem ViaIA (Cloudflare Workers AI / Gemini) quando rodando
   // localmente sem chave no .env — garante conversa de IA real em 100% dos ambientes!
   if (!isCloudDeployment() && !input.skipCloudBridge) {
     try {
-      const bridgeResp = await fetch('https://viaia-brasil.netlify.app/api/ai/chat', {
+      const bridgeResp = await fetch('https://via.ia-brasil.workers.dev/api/ai/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

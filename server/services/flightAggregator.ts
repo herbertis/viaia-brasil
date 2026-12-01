@@ -1415,7 +1415,7 @@ Retorne APENAS um array JSON válido (sem markdown):
     liveCandidates = batches.flat();
   }
 
-  // Fallback Cloud Oficial (Netlify AI Gateway + Google Search Grounding ao vivo):
+  // Fallback Cloud Oficial (Gemini + Google Search Grounding ao vivo):
   // Quando servidores em nuvem recebem bloqueio regional no HTML do Google Flights,
   // consulta o Google Search Grounding oficial do Gemini para obter tarifas reais em BRL.
   if (liveCandidates.length === 0 && secrets.geminiApiKey && routePairs.length > 0) {

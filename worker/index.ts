@@ -19,6 +19,7 @@ interface Env {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
   SERPAPI_API_KEY?: string;
   SEARCHAPI_API_KEY?: string;
   TRAVELPAYOUTS_API_TOKEN?: string;
@@ -39,6 +40,7 @@ function syncEnv(env: Env): void {
       'GEMINI_API_KEY',
       'GEMINI_MODEL',
       'GROQ_API_KEY',
+      'GROQ_MODEL',
       'SERPAPI_API_KEY',
       'SEARCHAPI_API_KEY',
       'TRAVELPAYOUTS_API_TOKEN',

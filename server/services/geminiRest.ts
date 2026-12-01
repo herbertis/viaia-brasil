@@ -1,6 +1,6 @@
 /**
- * Cliente REST ultraleve (zero dependências Node pesadas) para Google Gemini API
- * e Netlify AI Gateway — 100% compatível com Node.js, Netlify Functions e Cloudflare Workers.
+ * Cliente REST ultraleve (zero dependências Node pesadas) para Google Gemini API —
+ * 100% compatível com Node.js e Cloudflare Workers.
  */
 export async function generateGeminiContent(params: {
   apiKey: string;
@@ -12,26 +12,16 @@ export async function generateGeminiContent(params: {
   responseMimeType?: string;
   useGoogleSearch?: boolean;
 }): Promise<{ text: string; model: string }> {
-  const usingNetlifyGateway =
-    typeof process !== 'undefined' &&
-    Boolean(process.env?.GOOGLE_GEMINI_BASE_URL) &&
-    params.apiKey === (process.env?.GEMINI_API_KEY || '').trim();
+  const customBaseUrl =
+    typeof process !== 'undefined' ? (process.env?.GOOGLE_GEMINI_BASE_URL || '').trim() : '';
 
-  const baseUrl = (
-    usingNetlifyGateway && process.env?.GOOGLE_GEMINI_BASE_URL
-      ? process.env.GOOGLE_GEMINI_BASE_URL
-      : 'https://generativelanguage.googleapis.com'
-  ).replace(/\/+$/, '');
+  const baseUrl = (customBaseUrl || 'https://generativelanguage.googleapis.com').replace(
+    /\/+$/,
+    ''
+  );
 
   const effectiveModel =
-    usingNetlifyGateway &&
-    (params.model === 'gemini-2.5-flash' ||
-      params.model === 'gemini-3.8-flash' ||
-      params.model === 'gemini-flash-lite-latest')
-      ? 'gemini-3.1-flash-lite'
-      : params.model === 'gemini-2.5-flash'
-        ? 'gemini-3.8-flash'
-        : params.model;
+    params.model === 'gemini-2.5-flash' ? 'gemini-3.8-flash' : params.model;
 
   const url = `${baseUrl}/v1beta/models/${encodeURIComponent(effectiveModel)}:generateContent`;
 

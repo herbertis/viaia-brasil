@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "start:server": "node --experimental-strip-types server/standalone.ts"
+    "start:server": "node --experimental-strip-types server/standalone.ts",
+    "deploy:cloudflare": "npm run build && npx wrangler deploy"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

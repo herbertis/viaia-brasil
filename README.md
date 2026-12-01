@@ -45,9 +45,9 @@ A **ViaIA Brasil** é uma plataforma conversacional full-stack (**React 19 + Typ
 | :--- | :--- |
 | **Frontend (SPA)** | React 19, TypeScript 7, Vite 8, CSS3 (Custom Properties + `@container`), Lucide React |
 | **Mapas & Dados Abertos** | Leaflet 1.9, Esri ArcGIS Tiles, Open-Meteo, Wikimedia Commons, Photon OSM, Overpass API |
-| **Orquestração Multi-IA** | 1º **Google Gemini** (`@google/genai`), 2º **Groq Cloud**, 3º **NLU Determinístico PT-BR** |
+| **Orquestração Multi-IA** | 1º **Google Gemini**, 2º **Groq Cloud**, 3º **Cloudflare Workers AI** (Llama 3.3 70B), 4º **NLU PT-BR** |
 | **Voos Reais Brasil** | Google Flights Live (`tfs`), SerpApi, SearchApi.io, Travelpayouts Aviasales Data API v3 |
-| **Backend & Edge** | Proxy Node.js 22+ (`server/router.ts`), Cloudflare Workers Static Assets + Serverless `/api/*` |
+| **Backend & Edge** | **100% Cloudflare Workers** (`worker/index.ts` + `wrangler.jsonc` + Static Assets + `/api/*`) |
 | **Qualidade** | `tsc -b` + `Oxlint` (0 erros e 0 avisos) |
 
 ---
@@ -111,6 +111,10 @@ npm run lint
 
 # Rodar servidor Node.js standalone de produção após o build
 npm run start:server
+
+# Publicar frontend + API nativa no Cloudflare Workers (https://via.ia-brasil.workers.dev/)
+npx wrangler login
+npm run deploy:cloudflare
 ```
 
 ---
@@ -142,8 +146,8 @@ npm run start:server
 │   ├── apiPlugin.ts                  # Middleware de API integrado ao Vite dev server
 │   ├── standalone.ts                 # Servidor Node.js standalone de produção
 │   └── services/                     # aiOrchestrator, flightAggregator, destinationBundleService
-├── worker/                           # Entrypoint Cloudflare Workers
-├── netlify/ & api/                   # Adapters serverless compatíveis
+├── worker/index.ts                   # Entrypoint nativo Cloudflare Workers (/api/* + Static Assets + Workers AI)
+├── wrangler.jsonc                    # Configuração oficial de deploy na Cloudflare
 ├── public/                           # Favicon SVG e fotos editoriais
 └── ViaIA-Resumo-Executivo-Projeto.pdf
 ```

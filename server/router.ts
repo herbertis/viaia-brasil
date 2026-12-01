@@ -42,7 +42,6 @@ const IS_SERVERLESS = Boolean(
   IS_CLOUDFLARE_WORKER ||
     process.env.VERCEL ||
     process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.NETLIFY ||
     process.env.CLOUDFLARE_WORKER
 );
 

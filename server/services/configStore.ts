@@ -24,7 +24,6 @@ const IS_SERVERLESS = Boolean(
   IS_CLOUDFLARE_WORKER ||
     process.env.VERCEL ||
     process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.NETLIFY ||
     process.env.CLOUDFLARE_WORKER
 );
 
@@ -244,7 +243,7 @@ export async function getPublicIntegrationsStatus(
           configured: Boolean(s.geminiApiKey),
           maskedKey: maskSecret(s.geminiApiKey),
           model: s.geminiModel,
-          freeTier: '100% grátis no Google AI Studio / Netlify AI Gateway',
+          freeTier: '100% grátis no Google AI Studio (sem cartão)',
           signupUrl: 'https://aistudio.google.com/apikey',
         },
         groq: {

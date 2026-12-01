@@ -456,7 +456,7 @@ async function fetchLiveCityPhotos(city: string, state: string): Promise<Destina
   const seenUrls = new Set<string>();
 
   const wikiSlug = encodeURIComponent(city.replace(/\s+/g, '_'));
-  const headers = { 'User-Agent': 'ViaIA-Brasil/1.0 (https://viaia-brasil.netlify.app)' };
+  const headers = { 'User-Agent': 'ViaIA-Brasil/1.0 (https://via.ia-brasil.workers.dev)' };
 
   const [summaryResp, commonsResp] = await Promise.all([
     fetch(`https://pt.wikipedia.org/api/rest_v1/page/summary/${wikiSlug}`, {
@@ -1300,7 +1300,7 @@ function buildGenericGuideForCity(city: string, state: string): CuratedDestinati
 
 /**
  * Opcionalmente enriquece o roteiro/restaurantes/segurança via IA para destinos fora
- * do catálogo curado principal (usando Netlify AI Gateway / Gemini se ativo).
+ * do catálogo curado principal (usando Google Gemini se ativo).
  */
 async function generateAIEnrichedGuideIfNeeded(
   code: string,
