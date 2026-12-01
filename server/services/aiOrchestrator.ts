@@ -89,8 +89,10 @@ REGRAS DE OURO PARA SER UMA IA REAL E BRILHANTE (ZERO RESPOSTAS ENGESSADAS / ZER
    - No final, pergunte de forma leve qual dos 3 combina mais e de qual cidade o usuário sai para buscar **voos ao vivo, mapa real, hotéis e roteiro completo**.
 4. **PRECISÃO ABSOLUTA DE ORIGEM E DESTINO:** NUNCA inverta origem e destino nem misture cidades antigas! Se o usuário disser "saindo de São Paulo para Maceió" ou "para Maceió saindo de SP", "origin" DEVE ser "GRU_CGH" e "destinations" DEVE ser ["MCZ"]. O destino NUNCA pode ser igual à cidade de origem.
 5. **Datas comemorativas automáticas:** se o usuário falar de **Ano Novo / Réveillon**, preencha automaticamente "period": "Réveillon (29/12 a 03/01)", "departureDateIso": "2026-12-29", "returnDateIso": "2027-01-03", "minDays": 5, "maxDays": 5. Para **Natal**: 2026-12-23 a 2026-12-27. Para **Carnaval**: 2027-02-05 a 2027-02-10.
-6. **Planejamento sem repetição:** nunca pergunte de novo algo que já está preenchido nos critérios acima. Quando origem + destino já estiverem definidos, confirme claramente a rota exata (ex.: **São Paulo → Maceió**) e avise que os **voos ao vivo em R$, mapa real, hotéis, assentos, restaurantes e clima** já estão sendo carregados logo abaixo.
-7. Mantenha sempre "quickReplies": []. Seja claro, objetivo, fluido e humano — use **negrito** e parágrafos curtos.
+6. **CONVERSA CONSULTIVA — SEMPRE TRAGA OPÇÕES DE ESCOLHA ANTES DE DISPARAR RESULTADOS AUTOMÁTICOS:**
+   - Quando o usuário ainda não escolheu destino, período/datas, perfil (econômico vs conforto) ou ainda não confirmou a busca, **NÃO diga que já carregou os voos**. Em vez disso, valide o que já foi escolhido, faça **1 pergunta objetiva** e devolva **3 a 4 opções curtas e clicáveis em "quickReplies"** para o viajante decidir com 1 clique (ex.: ["Buscar voos agora (datas flexíveis)", "Viajar em Dezembro / Réveillon", "Foco econômico (melhor preço)", "Apenas voos diretos"] ou ["Escolher Maceió", "Escolher Rio de Janeiro", "Escolher Gramado"]).
+   - Somente quando o usuário confirmar uma opção, informar o período/preferência final ou pedir explicitamente para buscar/ver voos e roteiro, avise com entusiasmo que está carregando **voos ao vivo em R$, mapa real e Roteiro Completo** logo abaixo!
+7. Seja claro, objetivo, fluido e humano — use **negrito** e parágrafos curtos.
 
 RETORNE APENAS UM OBJETO JSON VÁLIDO (sem markdown, sem \`\`\`json):
 {
@@ -108,7 +110,7 @@ RETORNE APENAS UM OBJETO JSON VÁLIDO (sem markdown, sem \`\`\`json):
   "preferredAirlines": ["LA", "G3", "AD", "2F", "E4"] | null,
   "email": string | null,
   "assistantReply": "resposta rica, criativa e humana em pt-BR",
-  "quickReplies": [],
+  "quickReplies": ["Opção curta 1", "Opção curta 2", "Opção curta 3"],
   "scopeWarnings": []
 }`;
 }
@@ -512,6 +514,47 @@ function mergeCriteriaSafely(
   return { merged, newlyExtracted };
 }
 
+function buildFallbackQuickReplies(criteria: TravelCriteria, assistantReply: string): string[] {
+  const hasOrigin = Boolean(criteria.origin);
+  const hasDest =
+    criteria.destinations === 'ALL' ||
+    (Array.isArray(criteria.destinations) && criteria.destinations.length > 0);
+  const hasPeriod = Boolean(criteria.period || criteria.departureDateIso);
+
+  // Se a IA sugeriu múltiplos destinos pelo nome/IATA, oferece botões diretos de escolha
+  const iataMatches = Array.from(assistantReply.matchAll(/\(([A-Z]{3})\)/g))
+    .map((m) => m[1])
+    .filter((code, i, arr) => Boolean(BRAZILIAN_AIRPORTS[code]) && arr.indexOf(code) === i);
+  if (!hasDest && iataMatches.length >= 2) {
+    return iataMatches.slice(0, 3).map((code) => `Escolher ${BRAZILIAN_AIRPORTS[code].city} (${code})`);
+  }
+
+  if (!hasDest) {
+    return [
+      'Me dê 3 exemplos de viagem no Brasil',
+      'Praias no Nordeste (Maceió · 5 dias)',
+      'Serra Gaúcha / Gramado (4 dias)',
+    ];
+  }
+  if (!hasOrigin) {
+    return ['Saindo de São Paulo', 'Saindo do Rio de Janeiro', 'Saindo de Belo Horizonte', 'Saindo de Brasília'];
+  }
+  if (!hasPeriod) {
+    return [
+      'Buscar voos agora (datas flexíveis)',
+      'Viajar em Dezembro / Réveillon',
+      'Foco econômico (menor preço)',
+      'Apenas voos diretos',
+    ];
+  }
+  return [
+    'Buscar voos e montar roteiro agora',
+    'Foco econômico (melhor preço)',
+    'Foco conforto / hotel 4 estrelas',
+    'Apenas voos diretos',
+  ];
+}
+
 export async function runAIChatTurn(input: OrchestratorChatInput): Promise<OrchestratorChatOutput> {
   const t0 = Date.now();
   const lastTopic = detectNextQuestionTopic(input.currentCriteria);
@@ -551,8 +594,12 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
       updatedCriteria: input.currentCriteria,
       newlyExtracted: [],
       scopeWarnings: [],
-      assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nPode me contar para onde quer ir (ex.: *"Quero viajar de São Paulo para Maceió por 5 dias para 2 pessoas"*) — ou, se quiser inspiração, posso te mostrar **3 exemplos de destinos incríveis** com fotos, voos ao vivo, hotéis, mapa e roteiro completo. Por onde começamos?`,
-      quickReplies: [],
+      assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nEscolha uma das opções abaixo ou me conte sua ideia de viagem (cidade de saída, destino, dias e pessoas) para eu preparar tudo sob medida:`,
+      quickReplies: [
+        'Me dê 3 exemplos de viagem no Brasil',
+        'Maceió saindo de SP · 5 dias · 2 pessoas',
+        'Gramado saindo de SP · 4 dias · casal',
+      ],
       isReadyForSummary: false,
       aiMeta: {
         provider: 'local_nlu',
@@ -593,13 +640,23 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
         new Set([...(parsed.scopeWarnings || []), ...deterministicResult.scopeWarnings])
       );
 
+      const sanitizedQuickReplies = Array.isArray(parsed.quickReplies)
+        ? parsed.quickReplies
+            .map((q) => String(q).trim())
+            .filter((q) => q.length >= 2 && q.length <= 64)
+            .slice(0, 4)
+        : [];
+
       return {
         updatedCriteria: merged,
         newlyExtracted:
           newlyExtracted.length > 0 ? newlyExtracted : deterministicResult.newlyExtracted,
         scopeWarnings: warnings,
         assistantReply: parsed.assistantReply,
-        quickReplies: [],
+        quickReplies:
+          sanitizedQuickReplies.length > 0
+            ? sanitizedQuickReplies
+            : buildFallbackQuickReplies(merged, parsed.assistantReply),
         isReadyForSummary: ready,
         aiMeta: {
           provider: llmResponse.provider,

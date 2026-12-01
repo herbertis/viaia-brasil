@@ -170,12 +170,12 @@ ${itineraryLines}`;
   };
 
   return (
-    <section className="dest-exp-card" aria-label={`Estúdio interativo da viagem para ${bundle.city}`}>
+    <section className="dest-exp-card" aria-label={`Roteiro completo da viagem para ${bundle.city}`}>
       {/* Cabeçalho compacto + Clima ao vivo */}
       <div className="dest-exp-header">
         <div>
           <div className="dest-exp-kicker">
-            Estúdio da Viagem · {bundle.city}, {bundle.state}
+            Roteiro Completo · {bundle.city}, {bundle.state}
           </div>
           <div className="dest-exp-sub">
             {bundle.nights} noites · {bundle.passengers}{' '}

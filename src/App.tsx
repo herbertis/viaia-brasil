@@ -150,6 +150,23 @@ function hasCorePlanningDetails(c: TravelCriteria): boolean {
   return (hasDest && hasOrigin) || (hasDest && (hasDays || hasPax || Boolean(c.departureDateIso)));
 }
 
+function createChatMsgId(prefix: 'user' | 'ai'): string {
+  return `${prefix}-${Date.now()}`;
+}
+
+function formatNowTimePtBr(): string {
+  return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function computeDefaultTripWindow(stayNights: number): { checkIn: string; checkOut: string } {
+  const checkInDate = new Date(Date.now() + 18 * 86400000);
+  const checkOutDate = new Date(checkInDate.getTime() + stayNights * 86400000);
+  return {
+    checkIn: checkInDate.toISOString().slice(0, 10),
+    checkOut: checkOutDate.toISOString().slice(0, 10),
+  };
+}
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.getAttribute('data-theme');
@@ -266,6 +283,23 @@ export function App() {
       window.removeEventListener('resize', updateScrollBtn);
     };
   }, [hasConversation, messages.length]);
+
+  // Mantém o cursor SEMPRE ativo no campo de pergunta (Desktop e Mobile) ao transitar da Home
+  // para o chat ou ao encerrar a resposta da IA, sem mover o scroll.
+  const refocusPromptInput = useCallback(() => {
+    const anyModalOpen =
+      authOpen || a11yOpen || Boolean(selectedOpportunity) || Boolean(limitAlert);
+    if (activeView !== 'home' || anyModalOpen) return;
+    promptInputRef.current?.focus({ preventScroll: true });
+  }, [activeView, authOpen, a11yOpen, selectedOpportunity, limitAlert]);
+
+  useEffect(() => {
+    if (activeView !== 'home') return;
+    const raf = window.requestAnimationFrame(() => {
+      refocusPromptInput();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [hasConversation, activeView, refocusPromptInput]);
 
   useEffect(() => {
     const titles: Record<NavView, string> = {
@@ -542,10 +576,10 @@ export function App() {
     }
 
     const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
+      id: createChatMsgId('user'),
       role: 'user',
       content: textToSend,
-      timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      timestamp: formatNowTimePtBr(),
     };
 
     const historyPayload = messages
@@ -556,6 +590,11 @@ export function App() {
     setMessages((prev) => [...prev, userMsg]);
     if (!customText) {
       setInputText('');
+      // Mantém cursor e teclado ativos imediatamente no Desktop e Mobile (iOS/Android exigem foco síncrono no evento)
+      promptInputRef.current?.focus({ preventScroll: true });
+      window.requestAnimationFrame(() => {
+        promptInputRef.current?.focus({ preventScroll: true });
+      });
     }
 
     setIsAiThinking(true);
@@ -588,8 +627,12 @@ export function App() {
         updatedCriteria: criteria,
         newlyExtracted: [],
         scopeWarnings: [],
-        assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nPode me contar para onde quer ir (ex.: *"Quero viajar de São Paulo para Maceió por 5 dias para 2 pessoas"*) — ou peça **3 exemplos de destinos pelo Brasil** para ver fotos, voos ao vivo, hotéis, mapa e roteiro completo. Por onde começamos?`,
-        quickReplies: [],
+        assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nEscolha uma das opções abaixo ou me conte sua ideia de viagem (cidade de saída, destino, dias e pessoas) para eu preparar tudo sob medida:`,
+        quickReplies: [
+          'Me dê 3 exemplos de viagem no Brasil',
+          'Maceió saindo de SP · 5 dias · 2 pessoas',
+          'Gramado saindo de SP · 4 dias · casal',
+        ],
         isReadyForSummary: false,
         aiMeta: {
           provider: 'local_nlu' as const,
@@ -628,17 +671,49 @@ export function App() {
     }
     const visualCodes = visuals.map((v) => v.code);
 
-    // 3. Decisão de busca de voos/hotéis/estúdio em segundo plano (SEM travar a exibição do texto!)
+    // 3. Fluxo consultivo inteligente: AGUARDA decisão/opção do usuário antes de disparar voos e roteiro automático!
     const lowerSent = textToSend
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
-    const explicitFlightAsk = /\b(ver voos|mostre os voos|mostrar voos|buscar voos|ver passagens|quanto custa)\b/.test(
-      lowerSent
-    );
+    const explicitFlightAsk =
+      /\b(ver voos|mostre os voos|mostrar voos|buscar voos|buscar agora|ver passagens|quanto custa|pode buscar|montar roteiro|monta o roteiro|roteiro completo|foco economico|foco conforto|apenas voos diretos|datas flexiveis|confirmo|fechado|pode gerar|quero ver os voos)\b/.test(
+        lowerSent
+      );
+
+    // Verifica se o destino já havia sido apresentado em um turno anterior (usuário está confirmando sua decisão agora)
+    const prevDestKey = Array.isArray(criteria.destinations)
+      ? criteria.destinations.join(',')
+      : '';
+    const nextDestKey = Array.isArray(nextCriteria.destinations)
+      ? nextCriteria.destinations.join(',')
+      : '';
+    const isFollowUpDecisionOnSameDest =
+      Boolean(prevDestKey) &&
+      prevDestKey === nextDestKey &&
+      messages.some((m) => m.role === 'assistant');
+
     const planComplete = hasCorePlanningDetails(nextCriteria) || agentResult.isReadyForSummary;
     const shouldFetchFlights =
-      !isInternationalBlocked && !greetingCheck.isGreeting && (planComplete || explicitFlightAsk);
+      !isInternationalBlocked &&
+      !greetingCheck.isGreeting &&
+      (explicitFlightAsk || (planComplete && isFollowUpDecisionOnSameDest));
+
+    // Garante opções de escolha claras quando ainda aguardamos a decisão do usuário
+    let effectiveQuickReplies = agentResult.quickReplies || [];
+    if (!shouldFetchFlights && !isInternationalBlocked && effectiveQuickReplies.length === 0) {
+      if (planComplete) {
+        effectiveQuickReplies = [
+          'Buscar voos e montar roteiro agora',
+          'Foco econômico (melhor preço)',
+          'Foco conforto (hotel 4 estrelas)',
+          'Apenas voos diretos',
+        ];
+      }
+    }
+    if (shouldFetchFlights) {
+      effectiveQuickReplies = [];
+    }
 
     // 4. Mapa de rota imediato e estritamente fiel à origem → destino do usuário (zero troca de cidades!)
     let initialRoutePreview: { originCode: string; destinationCodes: string[] } | undefined;
@@ -668,7 +743,7 @@ export function App() {
 
     // 5. Exibe a resposta da IA IMEDIATAMENTE com streaming ágil e confortável (estilo ChatGPT/Gemini)
     setIsAiThinking(false);
-    const aiMsgId = `ai-${Date.now()}`;
+    const aiMsgId = createChatMsgId('ai');
     const words = agentResult.assistantReply.split(' ');
     let idx = 0;
     setStreamingReply(words[0] || '');
@@ -700,10 +775,7 @@ export function App() {
           id: aiMsgId,
           role: 'assistant',
           content: agentResult.assistantReply,
-          timestamp: new Date().toLocaleTimeString('pt-BR', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
+          timestamp: formatNowTimePtBr(),
           visualDestinationCodes: visualCodes,
           routePreview: initialRoutePreview,
           isLoadingDetails: willHydrateLiveDetails,
@@ -711,9 +783,10 @@ export function App() {
             ? 'Buscando voos ao vivo em BRL, hotéis reais, clima e roteiro completo...'
             : undefined,
           scopeWarnings: agentResult.scopeWarnings,
-          quickReplies: agentResult.quickReplies,
+          quickReplies: effectiveQuickReplies,
         };
         setMessages((prev) => [...prev, aiMsg]);
+        window.requestAnimationFrame(() => refocusPromptInput());
 
         if (a11ySettings.autoReadAloud) {
           setSpeakingMsgId(aiMsg.id);
@@ -746,15 +819,10 @@ export function App() {
 
           void (async () => {
             try {
-              const defaultCheckIn =
-                criteriaForSearch.departureDateIso ||
-                new Date(Date.now() + 18 * 86400000).toISOString().slice(0, 10);
               const stayNights = criteriaForSearch.minDays || 5;
-              const defaultCheckOut =
-                criteriaForSearch.returnDateIso ||
-                new Date(new Date(`${defaultCheckIn}T12:00:00`).getTime() + stayNights * 86400000)
-                  .toISOString()
-                  .slice(0, 10);
+              const fallbackDates = computeDefaultTripWindow(stayNights);
+              const defaultCheckIn = criteriaForSearch.departureDateIso || fallbackDates.checkIn;
+              const defaultCheckOut = criteriaForSearch.returnDateIso || fallbackDates.checkOut;
 
               const flightsPromise = searchRealBrazilianFlights({
                 criteria: criteriaForSearch,
@@ -1042,7 +1110,7 @@ export function App() {
                     : placeholder
               }
               value={inputText}
-              disabled={isLocked || isAiThinking || Boolean(streamingReply)}
+              disabled={isLocked}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1294,7 +1362,7 @@ export function App() {
         /* CONVERSA CONSULTIVA COM FOTOS + MAPA DE ROTA AO VIVO + GRÁFICO DE ECONOMIA + VOOS */
         <>
           <main id="main-content" className="conversation-main" aria-live="polite">
-            {messages.map((msg) => {
+            {messages.map((msg, msgIndex) => {
               if (msg.role === 'user') {
                 return (
                   <div
@@ -1306,6 +1374,9 @@ export function App() {
                   </div>
                 );
               }
+
+              const isLatestAssistantMsg =
+                msgIndex === messages.length - 1 && !isAiThinking && !streamingReply;
 
               const visuals = (msg.visualDestinationCodes || [])
                 .map((code) => getDestinationVisual(code))
@@ -1497,12 +1568,34 @@ export function App() {
                       <LiveFlightSearchCard summary={msg.liveSearchSummary} />
                     ) : null}
 
-                    {/* 4. Estúdio Interativo da Viagem: Voo + Hotel, Assentos, Gastos, Restaurantes/Bares, Passeios, Clima e Segurança */}
+                    {/* 4. Roteiro Completo da Viagem: Voo + Hotel, Assentos, Gastos, Restaurantes/Bares, Passeios, Clima e Segurança */}
                     {msg.destinationBundle && (
                       <DestinationExperienceCard
                         bundle={msg.destinationBundle}
                         airlineCode={msg.inlineFlights?.[0]?.airlineCode}
                       />
+                    )}
+
+                    {/* Opções clicáveis de decisão antes de gerar resultados automáticos */}
+                    {isLatestAssistantMsg && msg.quickReplies && msg.quickReplies.length > 0 && (
+                      <div className="ai-choice-box" role="group" aria-label="Opções sugeridas pela ViaIA">
+                        <span className="ai-choice-hint">
+                          <Sparkles size={12} aria-hidden="true" />
+                          Escolha uma opção para continuar (ou escreva abaixo):
+                        </span>
+                        <div className="ai-choice-pills">
+                          {msg.quickReplies.map((option, optIdx) => (
+                            <button
+                              key={`${msg.id}-choice-${optIdx}`}
+                              type="button"
+                              className={`ai-choice-pill ${optIdx === 0 ? 'is-primary-choice' : ''}`}
+                              onClick={() => handleSendMessage(option)}
+                            >
+                              <span>{option}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>

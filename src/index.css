@@ -7031,3 +7031,273 @@ textarea.prompt-input {
     bottom: 6.4rem;
   }
 }
+
+/* ============================================================================
+   OPÇÕES DE ESCOLHA DA IA CONSULTIVA + AJUSTES MOBILE (MAPA & ROTEIRO COMPLETO)
+   ============================================================================ */
+
+.ai-choice-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  animation: turn-rise 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ai-choice-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ai-choice-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ai-choice-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.48rem 0.88rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, transform 180ms ease, color 180ms ease;
+}
+
+.ai-choice-pill:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  transform: translateY(-1px);
+}
+
+.ai-choice-pill.is-primary-choice {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+@media (max-width: 640px) {
+  .conversation-main {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .turn-ai {
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .turn-ai-body {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .insights-bento,
+  .insights-bento.is-two-col {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Card Mapa Real Mobile */
+  .route-map-card,
+  .benefit-chart-card {
+    padding: 0.8rem;
+    gap: 0.65rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .route-map-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+
+  .route-map-title {
+    font-size: 0.92rem;
+    line-height: 1.3;
+    word-break: break-word;
+  }
+
+  .route-map-kpis {
+    width: 100%;
+    gap: 0.35rem;
+  }
+
+  .map-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .map-toolbar .style-switcher {
+    width: 100%;
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .map-toolbar .style-switcher::-webkit-scrollbar {
+    display: none;
+  }
+
+  .map-toolbar .style-pill {
+    flex: 1 0 auto;
+    justify-content: center;
+    font-size: 0.76rem;
+    padding: 0.38rem 0.65rem;
+  }
+
+  .map-poi-filters {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 0.15rem;
+  }
+
+  .map-poi-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .map-poi-filters .mini-pill {
+    flex-shrink: 0;
+  }
+
+  .real-leaflet-shell {
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .real-leaflet-canvas {
+    height: 15.5rem;
+    width: 100%;
+  }
+
+  /* Card Roteiro Completo Mobile */
+  .dest-exp-card {
+    padding: 0.8rem;
+    gap: 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .dest-exp-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+  }
+
+  .dest-exp-kicker {
+    font-size: 0.94rem;
+    line-height: 1.25;
+  }
+
+  .dest-exp-sub {
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  .weather-mini-pill {
+    align-self: flex-start;
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .dest-exp-tabs {
+    margin: 0 -0.15rem;
+    padding: 0 0.15rem 0.2rem;
+    gap: 0.35rem;
+  }
+
+  .dest-tab-pill {
+    font-size: 0.76rem;
+    padding: 0.42rem 0.74rem;
+  }
+
+  .dest-tab-body {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .package-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0.8rem;
+    gap: 0.5rem;
+  }
+
+  .package-banner-total {
+    align-items: flex-start;
+    width: 100%;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .hotel-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+    padding: 0.8rem;
+  }
+
+  .hotel-row-right {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-subtle);
+    gap: 0.5rem;
+  }
+
+  .hotel-portals-bar {
+    gap: 0.35rem;
+  }
+
+  .weather-now-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0.8rem;
+    gap: 0.6rem;
+  }
+
+  .ai-choice-box {
+    padding: 0.72rem 0.78rem;
+  }
+
+  .ai-choice-pill {
+    width: 100%;
+    justify-content: flex-start;
+    font-size: 0.82rem;
+    padding: 0.54rem 0.85rem;
+  }
+}
