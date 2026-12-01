@@ -25,33 +25,57 @@ export async function generateGeminiContent(params: {
 
   const url = `${baseUrl}/v1beta/models/${encodeURIComponent(effectiveModel)}:generateContent`;
 
-  const body: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: params.contents }] }],
-    generationConfig: {
-      temperature: params.temperature ?? 0.4,
-      maxOutputTokens: params.maxOutputTokens ?? 1000,
-      ...(params.responseMimeType && !params.useGoogleSearch
-        ? { responseMimeType: params.responseMimeType }
-        : {}),
-    },
+  const baseGenConfig: Record<string, unknown> = {
+    temperature: params.temperature ?? 0.4,
+    maxOutputTokens: params.maxOutputTokens ?? 800,
+    ...(params.responseMimeType && !params.useGoogleSearch
+      ? { responseMimeType: params.responseMimeType }
+      : {}),
   };
 
-  if (params.systemInstruction) {
-    body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
-  }
-  if (params.useGoogleSearch) {
-    body.tools = [{ googleSearch: {} }];
-  }
+  const makePayload = (disableThinking: boolean): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      contents: [{ role: 'user', parts: [{ text: params.contents }] }],
+      generationConfig: disableThinking
+        ? { ...baseGenConfig, thinkingConfig: { thinkingBudget: 0 } }
+        : baseGenConfig,
+    };
+    if (params.systemInstruction) {
+      payload.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+    }
+    if (params.useGoogleSearch) {
+      payload.tools = [{ googleSearch: {} }];
+    }
+    return payload;
+  };
 
-  const resp = await fetch(url, {
+  // Desliga thinking tokens extras nos modelos Flash para resposta sub-2s em chat interativo
+  let resp = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-goog-api-key': params.apiKey,
     },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(14000),
+    body: JSON.stringify(makePayload(true)),
+    signal: AbortSignal.timeout(7000),
   });
+
+  if (!resp.ok && resp.status === 400) {
+    const errText = await resp.text().catch(() => '');
+    if (/thinking/i.test(errText)) {
+      resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': params.apiKey,
+        },
+        body: JSON.stringify(makePayload(false)),
+        signal: AbortSignal.timeout(8000),
+      });
+    } else {
+      throw new Error(`Gemini HTTP 400: ${errText.slice(0, 180)}`);
+    }
+  }
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');

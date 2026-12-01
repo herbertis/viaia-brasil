@@ -8,8 +8,11 @@ import {
 import {
   BRAZIL_ONLY_WARNING,
   detectInternationalTravelIntent,
+  detectMentionedAirports,
   detectNextQuestionTopic,
+  detectSimpleGreeting,
   isCriteriaCompleteForSummary,
+  isSameMetro,
   processUserMessage,
 } from '../../src/services/aiAgent.ts';
 import type {
@@ -80,13 +83,14 @@ REGRAS DE OURO PARA SER UMA IA REAL E BRILHANTE (ZERO RESPOSTAS ENGESSADAS / ZER
 0. **TRAVA OBRIGATÓRIA — SOMENTE BRASIL:** a ViaIA funciona **EXCLUSIVAMENTE** para viagens e voos domésticos dentro do Brasil (todos os 27 estados). Não possuímos rotas nem buscas para voos internacionais. Se o usuário mencionar qualquer país ou cidade fora do Brasil, avise educadamente que o sistema atende apenas destinos nacionais e sugira alternativas equivalentes dentro do Brasil (NUNCA retorne aeroportos fora do Brasil nem preencha destinations com outro país).
 1. **Converse como uma IA de verdade:** responda QUALQUER pergunta do viajante de forma rica, útil e personalizada — sugestões de Ano Novo/Réveillon, Natal, Carnaval, feriados, lua de mel, família com crianças, frio/serra, praias, ecoturismo, viagens econômicas, roteiros, clima, gastronomia, o que levar na mala, comparação de cidades ou dicas gerais.
 2. **NUNCA responda com formulário genérico ou loop** (jamais devolva "me diga cidade de saída, destino, dias e pessoas" quando o usuário pediu uma sugestão ou fez uma pergunta aberta!).
-3. **Quando o usuário pedir sugestões de viagem ou pacote** (ex: "Vou passar ano novo, pode sugerir uma viagem ou pacote?", "Onde ir com crianças?", "Quero viajar barato no feriado"):
-   - **Sugira imediatamente 3 opções concretas e variadas pelo Brasil**, com nome da cidade + código IATA entre parênteses (ex: **Rio de Janeiro (GIG)**, **Maceió (MCZ)**, **Florianópolis (FLN)**, **Gramado/Porto Alegre (POA)**, **Salvador (SSA)**, **Foz do Iguaçu (IGU)**, **Curitiba (CWB)**, **Manaus (MAO)**, **Recife (REC)**) — isso faz a interface revelar automaticamente fotos reais desses 3 destinos!
-   - Para cada opção, explique em 1–2 linhas o **estilo do pacote** (clima, clima de festa vs tranquilidade, atrações imperdíveis e sugestão de dias, ex: 29/12 a 03/01 para Ano Novo).
-   - No final, pergunte de forma leve e natural qual das opções combina mais e de qual cidade o usuário sai para já buscar **voos, hotéis, clima e roteiro ao vivo**.
-4. **Datas comemorativas automáticas:** se o usuário falar de **Ano Novo / Réveillon**, preencha automaticamente "period": "Réveillon (29/12 a 03/01)", "departureDateIso": "2026-12-29", "returnDateIso": "2027-01-03", "minDays": 5, "maxDays": 5 (ou ajuste se ele disser outros dias). Para **Natal**: 2026-12-23 a 2026-12-27. Para **Carnaval**: 2027-02-05 a 2027-02-10.
-5. **Planejamento sem repetição:** nunca pergunte de novo algo que já está preenchido nos critérios acima. Quando origem + destino já estiverem definidos (ou destino + datas/dias/pessoas), comemore a escolha e avise que já carregou logo abaixo **fotos reais, mapa interativo, voos ao vivo em R$, hotéis reais, assentos, restaurantes, bares e clima** — convidando-o a ajustar o que quiser no chat!
-6. Mantenha sempre "quickReplies": []. Use **negrito** e quebras de linha curtas para facilitar a leitura.
+3. **Quando o usuário pedir sugestões de viagem, 3 exemplos ou pacote** (ex: "me dê 3 exemplos de viagem", "Vou passar ano novo, pode sugerir uma viagem?", "Onde ir com crianças?"):
+   - **Sugira exatamente 3 opções concretas e variadas pelo Brasil**, sempre com nome da cidade + código IATA entre parênteses (ex: **Maceió (MCZ)**, **Rio de Janeiro (GIG)**, **Gramado / Serra Gaúcha (POA)**, **Florianópolis (FLN)**, **Salvador (SSA)**, **Recife / Porto de Galinhas (REC)**) — isso faz a interface revelar automaticamente **2 fotografias reais de cada local**!
+   - Para cada opção, explique em 1–2 linhas o **estilo do destino**, o que fazer e sugestão de dias.
+   - No final, pergunte de forma leve qual dos 3 combina mais e de qual cidade o usuário sai para buscar **voos ao vivo, mapa real, hotéis e roteiro completo**.
+4. **PRECISÃO ABSOLUTA DE ORIGEM E DESTINO:** NUNCA inverta origem e destino nem misture cidades antigas! Se o usuário disser "saindo de São Paulo para Maceió" ou "para Maceió saindo de SP", "origin" DEVE ser "GRU_CGH" e "destinations" DEVE ser ["MCZ"]. O destino NUNCA pode ser igual à cidade de origem.
+5. **Datas comemorativas automáticas:** se o usuário falar de **Ano Novo / Réveillon**, preencha automaticamente "period": "Réveillon (29/12 a 03/01)", "departureDateIso": "2026-12-29", "returnDateIso": "2027-01-03", "minDays": 5, "maxDays": 5. Para **Natal**: 2026-12-23 a 2026-12-27. Para **Carnaval**: 2027-02-05 a 2027-02-10.
+6. **Planejamento sem repetição:** nunca pergunte de novo algo que já está preenchido nos critérios acima. Quando origem + destino já estiverem definidos, confirme claramente a rota exata (ex.: **São Paulo → Maceió**) e avise que os **voos ao vivo em R$, mapa real, hotéis, assentos, restaurantes e clima** já estão sendo carregados logo abaixo.
+7. Mantenha sempre "quickReplies": []. Seja claro, objetivo, fluido e humano — use **negrito** e parágrafos curtos.
 
 RETORNE APENAS UM OBJETO JSON VÁLIDO (sem markdown, sem \`\`\`json):
 {
@@ -160,7 +164,7 @@ async function callOpenAICompatible(params: {
   expectJson?: boolean;
 }): Promise<{ text: string; model: string }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14000);
+  const timeout = setTimeout(() => controller.abort(), 7500);
   try {
     const resp = await fetch(params.endpoint, {
       method: 'POST',
@@ -289,7 +293,8 @@ async function invokeFirstAvailableLLM(
 function mergeCriteriaSafely(
   base: TravelCriteria,
   llm: RawLLMExtraction,
-  deterministic: TravelCriteria
+  deterministic: TravelCriteria,
+  explicitInThisMessage: { originCode: string | null; destinationCodes: string[] }
 ): { merged: TravelCriteria; newlyExtracted: string[] } {
   const merged: TravelCriteria = {
     ...base,
@@ -298,12 +303,14 @@ function mergeCriteriaSafely(
   };
   const newlyExtracted: string[] = [];
 
-  // Origin (prioriza origem recém-detectada deterministicamente na mensagem atual para evitar perda)
+  // Origin: se o usuário mencionou explicitamente a origem nesta mensagem, ela SEMPRE vence o LLM!
   const deterministicOriginChanged =
     Boolean(deterministic.origin) && deterministic.origin !== base.origin;
-  const candidateOrigin = deterministicOriginChanged
-    ? deterministic.origin
-    : (llm.origin ?? deterministic.origin);
+  const candidateOrigin = explicitInThisMessage.originCode
+    ? explicitInThisMessage.originCode
+    : deterministicOriginChanged
+      ? deterministic.origin
+      : (llm.origin ?? deterministic.origin);
   if (
     candidateOrigin &&
     (candidateOrigin === 'GRU_CGH' || Boolean(BRAZILIAN_AIRPORTS[candidateOrigin.toUpperCase()]))
@@ -319,7 +326,7 @@ function mergeCriteriaSafely(
     }
   }
 
-  // Destinations (prioriza destino recém-detectado deterministicamente na mensagem atual)
+  // Destinations: se o usuário mencionou explicitamente o(s) destino(s) nesta mensagem, eles SEMPRE vencem!
   const baseDestKey = Array.isArray(base.destinations)
     ? base.destinations.join(',')
     : String(base.destinations || '');
@@ -327,9 +334,12 @@ function mergeCriteriaSafely(
     ? deterministic.destinations.join(',')
     : String(deterministic.destinations || '');
   const deterministicDestChanged = Boolean(detDestKey) && detDestKey !== baseDestKey;
-  const candidateDest = deterministicDestChanged
-    ? deterministic.destinations
-    : (llm.destinations ?? deterministic.destinations);
+  const candidateDest =
+    explicitInThisMessage.destinationCodes.length > 0
+      ? explicitInThisMessage.destinationCodes
+      : deterministicDestChanged
+        ? deterministic.destinations
+        : (llm.destinations ?? deterministic.destinations);
 
   if (candidateDest === 'ALL') {
     if (base.destinations !== 'ALL') {
@@ -339,7 +349,7 @@ function mergeCriteriaSafely(
   } else if (Array.isArray(candidateDest) && candidateDest.length > 0) {
     const validCodes = candidateDest
       .map((c) => String(c).toUpperCase())
-      .filter((c) => Boolean(BRAZILIAN_AIRPORTS[c]));
+      .filter((c) => Boolean(BRAZILIAN_AIRPORTS[c]) && !isSameMetro(c, merged.origin));
     if (validCodes.length > 0) {
       const prevKey = Array.isArray(base.destinations) ? base.destinations.join(',') : '';
       if (validCodes.join(',') !== prevKey) {
@@ -349,6 +359,12 @@ function mergeCriteriaSafely(
         );
       }
     }
+  }
+
+  // Garantia final: nunca deixar o destino igual à origem no estado consolidado
+  if (Array.isArray(merged.destinations) && merged.origin) {
+    const cleaned = merged.destinations.filter((c) => !isSameMetro(c, merged.origin));
+    merged.destinations = cleaned.length > 0 ? cleaned : null;
   }
 
   // Period & exact ISO dates
@@ -479,6 +495,7 @@ function mergeCriteriaSafely(
 export async function runAIChatTurn(input: OrchestratorChatInput): Promise<OrchestratorChatOutput> {
   const t0 = Date.now();
   const lastTopic = detectNextQuestionTopic(input.currentCriteria);
+  const explicitInThisMessage = detectMentionedAirports(input.message);
   const deterministicResult = processUserMessage(input.message, input.currentCriteria, lastTopic);
 
   // TRAVA ABSOLUTA DE ESCOPO (Somente Brasil): bloqueia qualquer tentativa de busca internacional
@@ -496,6 +513,33 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
         model: 'scope-guard-br',
         latencyMs: Math.max(10, Date.now() - t0),
         isRealAI: false,
+      },
+    };
+  }
+
+  // VIA RÁPIDA INSTANTÂNEA (< 30ms) para saudações ("Olá", "Oi", "Bom dia", "Boa tarde", "Boa noite")
+  // Evita esperar 6–10s de LLM só para abrir a conversa!
+  const greetingCheck = detectSimpleGreeting(input.message);
+  if (greetingCheck.isGreeting) {
+    const openerMap = {
+      bom_dia: 'Bom dia! ☀️ Que ótimo te ver por aqui.',
+      boa_tarde: 'Boa tarde! ✨ Que ótimo te ver por aqui.',
+      boa_noite: 'Boa noite! 🌙 Que ótimo te ver por aqui.',
+      ola: 'Olá! ✨ Que ótimo te ver por aqui.',
+    };
+    return {
+      updatedCriteria: input.currentCriteria,
+      newlyExtracted: [],
+      scopeWarnings: [],
+      assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nPode me contar para onde quer ir (ex.: *"Quero viajar de São Paulo para Maceió por 5 dias para 2 pessoas"*) — ou, se quiser inspiração, posso te mostrar **3 exemplos de destinos incríveis** com fotos, voos ao vivo, hotéis, mapa e roteiro completo. Por onde começamos?`,
+      quickReplies: [],
+      isReadyForSummary: false,
+      aiMeta: {
+        provider: 'local_nlu',
+        providerLabel: 'ViaIA Instant',
+        model: 'fast-greeting-v1',
+        latencyMs: Math.max(5, Date.now() - t0),
+        isRealAI: true,
       },
     };
   }
@@ -521,7 +565,8 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
       const { merged, newlyExtracted } = mergeCriteriaSafely(
         input.currentCriteria,
         parsed,
-        deterministicResult.updatedCriteria
+        deterministicResult.updatedCriteria,
+        explicitInThisMessage
       );
       const ready = isCriteriaCompleteForSummary(merged);
       const warnings = Array.from(

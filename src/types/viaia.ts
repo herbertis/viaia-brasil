@@ -232,6 +232,8 @@ export interface ChatMessage {
   inlineFlights?: FlightOpportunity[];
   liveSearchSummary?: LiveFlightSearchSummary;
   destinationBundle?: DestinationCompleteBundle;
+  isLoadingDetails?: boolean;
+  loadingDetailsLabel?: string;
   aiMeta?: {
     provider: AIProviderId;
     providerLabel: string;

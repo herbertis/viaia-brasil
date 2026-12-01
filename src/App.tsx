@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
   Crown,
   Lock,
@@ -27,6 +28,8 @@ import type {
 import {
   createInitialCriteria,
   detectInternationalTravelIntent,
+  detectSimpleGreeting,
+  isSameMetro,
   processUserMessage,
 } from './services/aiAgent';
 import {
@@ -228,15 +231,43 @@ export function App() {
   const [activeAlert, setActiveAlert] = useState<AlertRecord | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const latestUserTurnRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<number[]>([]);
-  const shownImagesRef = useRef<Set<string>>(new Set());
+  const shownDestCodesRef = useRef<Set<string>>(new Set());
   const lastShownRouteKeyRef = useRef<string>('');
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const hasConversation = messages.length > 0 || isAiThinking || Boolean(streamingReply);
+  const lastUserMsgId = [...messages].reverse().find((m) => m.role === 'user')?.id || null;
+
+  // Scroll estilo ChatGPT/Gemini: ancora suavemente a pergunta do usuário no topo da área visível
+  // e NUNCA puxa a tela para o rodapé enquanto a resposta, fotos, mapa e voos crescem abaixo.
+  useEffect(() => {
+    if (!lastUserMsgId) return;
+    const raf = window.requestAnimationFrame(() => {
+      latestUserTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [lastUserMsgId]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isAiThinking, streamingReply]);
+    if (!hasConversation) {
+      setShowScrollBottom(false);
+      return;
+    }
+    const updateScrollBtn = () => {
+      const distFromBottom =
+        document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      setShowScrollBottom(distFromBottom > 320);
+    };
+    updateScrollBtn();
+    window.addEventListener('scroll', updateScrollBtn, { passive: true });
+    window.addEventListener('resize', updateScrollBtn, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateScrollBtn);
+      window.removeEventListener('resize', updateScrollBtn);
+    };
+  }, [hasConversation, messages.length]);
 
   useEffect(() => {
     const titles: Record<NavView, string> = {
@@ -441,7 +472,7 @@ export function App() {
   const handleNewConversation = () => {
     timersRef.current.forEach((id) => window.clearInterval(id));
     timersRef.current = [];
-    shownImagesRef.current.clear();
+    shownDestCodesRef.current.clear();
     lastShownRouteKeyRef.current = '';
     setActiveMapDestByMsg({});
     setMessages([]);
@@ -464,13 +495,6 @@ export function App() {
     passengers: c.passengers ?? 2,
     maxBudgetPerPerson: c.maxBudgetPerPerson ?? 'REFERENCE',
   });
-
-  const waitForBreathingRoom = async (startedAt: number, minDurationMs = 1750) => {
-    const elapsed = Date.now() - startedAt;
-    if (elapsed < minDurationMs) {
-      await new Promise((resolve) => window.setTimeout(resolve, minDurationMs - elapsed));
-    }
-  };
 
   const currentAccountKey = user ? user.email.toLowerCase() : GUEST_USAGE_KEY;
   const currentPlan: PlanId = user?.plan || 'free';
@@ -536,50 +560,77 @@ export function App() {
       setInputText('');
     }
 
-    const turnStartedAt = Date.now();
     setIsAiThinking(true);
-    setThinkingStage('Planejando sua viagem');
+    setThinkingStage('Pensando na melhor rota');
 
-    // Trava imediata no cliente para qualquer destino/voo internacional (somente Brasil)
+    // 1. Trava imediata no cliente para rotas internacionais e via rápida instantânea para saudações ("Olá", "Oi", "Bom dia")
     const intlLocalCheck = detectInternationalTravelIntent(textToSend);
-    const agentResult = intlLocalCheck.isInternational
-      ? {
-          ...processUserMessage(textToSend, criteria),
-          aiMeta: {
-            provider: 'local_nlu' as const,
-            providerLabel: 'Trava Brasil · ViaIA',
-            model: 'scope-guard-br',
-            latencyMs: 10,
-            isRealAI: false,
-          },
-        }
-      : await sendChatToOrchestrator({
-          message: textToSend,
-          currentCriteria: criteria,
-          history: historyPayload,
-        });
+    const greetingCheck = detectSimpleGreeting(textToSend);
+
+    let agentResult;
+    if (intlLocalCheck.isInternational) {
+      agentResult = {
+        ...processUserMessage(textToSend, criteria),
+        aiMeta: {
+          provider: 'local_nlu' as const,
+          providerLabel: 'Trava Brasil · ViaIA',
+          model: 'scope-guard-br',
+          latencyMs: 8,
+          isRealAI: false,
+        },
+      };
+    } else if (greetingCheck.isGreeting) {
+      const openerMap = {
+        bom_dia: 'Bom dia! ☀️ Que ótimo te ver por aqui.',
+        boa_tarde: 'Boa tarde! ✨ Que ótimo te ver por aqui.',
+        boa_noite: 'Boa noite! 🌙 Que ótimo te ver por aqui.',
+        ola: 'Olá! ✨ Que ótimo te ver por aqui.',
+      };
+      agentResult = {
+        updatedCriteria: criteria,
+        newlyExtracted: [],
+        scopeWarnings: [],
+        assistantReply: `${openerMap[greetingCheck.salutation]} Eu sou a **ViaIA**, sua especialista em viagens pelo Brasil.\n\nPode me contar para onde quer ir (ex.: *"Quero viajar de São Paulo para Maceió por 5 dias para 2 pessoas"*) — ou peça **3 exemplos de destinos pelo Brasil** para ver fotos, voos ao vivo, hotéis, mapa e roteiro completo. Por onde começamos?`,
+        quickReplies: [],
+        isReadyForSummary: false,
+        aiMeta: {
+          provider: 'local_nlu' as const,
+          providerLabel: 'ViaIA Instant',
+          model: 'fast-greeting-v1',
+          latencyMs: 5,
+          isRealAI: true,
+        },
+      };
+    } else {
+      agentResult = await sendChatToOrchestrator({
+        message: textToSend,
+        currentCriteria: criteria,
+        history: historyPayload,
+      });
+    }
 
     const nextCriteria = agentResult.updatedCriteria;
     setCriteria(nextCriteria);
 
     const isInternationalBlocked =
-      detectInternationalTravelIntent(textToSend).isInternational ||
+      intlLocalCheck.isInternational ||
       (agentResult.scopeWarnings || []).some((w) => /internaciona/i.test(w));
 
-    // 1. Fotos editoriais inéditas (nunca dispara fotos/mapa/voos quando bloqueado por rota internacional)
-    const visuals = isInternationalBlocked
-      ? []
-      : detectVisualDestinations(
-          agentResult.assistantReply,
-          nextCriteria,
-          shownImagesRef.current
-        );
+    // 2. Fotografias editoriais (2 imagens reais por local, nunca incluindo a cidade de origem)
+    const visuals =
+      isInternationalBlocked || greetingCheck.isGreeting
+        ? []
+        : detectVisualDestinations(
+            agentResult.assistantReply,
+            nextCriteria,
+            shownDestCodesRef.current
+          );
     for (const v of visuals) {
-      shownImagesRef.current.add(v.image);
+      shownDestCodesRef.current.add(v.code);
     }
     const visualCodes = visuals.map((v) => v.code);
 
-    // 2. Planejamento consultivo inteligente (TRAVADO quando for rota internacional!)
+    // 3. Decisão de busca de voos/hotéis/estúdio em segundo plano (SEM travar a exibição do texto!)
     const lowerSent = textToSend
       .toLowerCase()
       .normalize('NFD')
@@ -588,126 +639,67 @@ export function App() {
       lowerSent
     );
     const planComplete = hasCorePlanningDetails(nextCriteria) || agentResult.isReadyForSummary;
-    const shouldFetchFlights = !isInternationalBlocked && (planComplete || explicitFlightAsk);
+    const shouldFetchFlights =
+      !isInternationalBlocked && !greetingCheck.isGreeting && (planComplete || explicitFlightAsk);
 
-    let foundFlights: FlightOpportunity[] | undefined;
-    let liveSearchSummary: ChatMessage['liveSearchSummary'];
-    let routePreview: { originCode: string; destinationCodes: string[] } | undefined;
-    let destinationBundle: ChatMessage['destinationBundle'];
-
-    if (shouldFetchFlights) {
-      const flightQuotaCheck = checkAccountQuota({
-        accountKey: currentAccountKey,
-        plan: currentPlan,
-        isBlocked: isAccountBlocked,
-        action: 'flight',
-        policy: quotaPolicy,
-      });
-
-      if (!flightQuotaCheck.allowed) {
-        setLimitAlert(flightQuotaCheck);
-      } else {
-        incrementAccountUsage(currentAccountKey, 'flight');
-        setUsageTick((t) => t + 1);
-        setThinkingStage('Organizando roteiro e melhores opções');
-        const criteriaForSearch = buildSearchableCriteria({
-          ...nextCriteria,
-          destinations:
-            nextCriteria.destinations || (visualCodes.length > 0 ? visualCodes : 'ALL'),
-        });
-        const searchRes = await searchRealBrazilianFlights({
-          criteria: criteriaForSearch,
-          maxResults: 4,
-          skipAiEnrichment: true,
-        });
-        foundFlights = searchRes.opportunities;
-        liveSearchSummary = searchRes.liveSearchSummary;
-
-        const primaryFlight = foundFlights[0];
-        if (primaryFlight) {
-          const fetchedBundle = await fetchDestinationBundle({
-            destinationCode: primaryFlight.destinationCode,
-            checkInIso: primaryFlight.departureDateIso,
-            checkOutIso: primaryFlight.returnDateIso,
-            nights: primaryFlight.stayDays,
-            passengers: primaryFlight.passengers,
-            bestFlightPerPerson: primaryFlight.pricePerPerson,
-          });
-          if (fetchedBundle) {
-            destinationBundle = fetchedBundle;
-          }
-        } else if (liveSearchSummary) {
-          const fetchedBundle = await fetchDestinationBundle({
-            destinationCode: liveSearchSummary.destinationCode,
-            checkInIso: liveSearchSummary.departureDateIso,
-            checkOutIso: liveSearchSummary.returnDateIso,
-            nights: liveSearchSummary.stayDays,
-            passengers: liveSearchSummary.passengers,
-            bestFlightPerPerson: 0,
-          });
-          if (fetchedBundle) {
-            destinationBundle = fetchedBundle;
-          }
-        }
-
-        const routeDests =
-          foundFlights.length > 0
-            ? Array.from(new Set(foundFlights.map((f) => f.destinationCode)))
-            : liveSearchSummary
-              ? [liveSearchSummary.destinationCode]
-              : [];
-        const originCode = criteriaForSearch.origin || 'GRU_CGH';
-        const routeKey = `${originCode}:${routeDests.join(',')}`;
-        if (routeDests.length > 0 && routeKey !== lastShownRouteKeyRef.current) {
-          lastShownRouteKeyRef.current = routeKey;
-          routePreview = { originCode, destinationCodes: routeDests };
-        }
-
-        recordTelemetryEvent(userId, 'alert_config_completed');
-        recordTelemetryEvent(userId, 'alert_activated', {
-          origin: originCode,
-          opportunitiesFound: foundFlights.length,
-        });
-        if (foundFlights.length > 0) {
-          registerUserReceivedOpportunities(userId);
-        }
-      }
-    } else if (
+    // 4. Mapa de rota imediato e estritamente fiel à origem → destino do usuário (zero troca de cidades!)
+    let initialRoutePreview: { originCode: string; destinationCodes: string[] } | undefined;
+    if (
       !isInternationalBlocked &&
+      !greetingCheck.isGreeting &&
       nextCriteria.origin &&
       (nextCriteria.destinations === 'ALL' ||
         (Array.isArray(nextCriteria.destinations) && nextCriteria.destinations.length > 0))
     ) {
-      // Se já temos origem + destino durante o planejamento, já mostra o mapa ao vivo da rota!
-      const destList =
+      const rawDestList =
         nextCriteria.destinations === 'ALL'
-          ? ['GIG', 'FLN', 'BSB']
-          : nextCriteria.destinations;
-      const routeKey = `${nextCriteria.origin}:${destList.join(',')}`;
-      if (routeKey !== lastShownRouteKeyRef.current) {
-        lastShownRouteKeyRef.current = routeKey;
-        routePreview = { originCode: nextCriteria.origin, destinationCodes: destList };
+          ? ['MCZ', 'GIG', 'POA'].filter((c) => !isSameMetro(c, nextCriteria.origin))
+          : nextCriteria.destinations.filter((c) => !isSameMetro(c, nextCriteria.origin));
+
+      if (rawDestList.length > 0) {
+        const routeKey = `${nextCriteria.origin}:${rawDestList.join(',')}`;
+        if (routeKey !== lastShownRouteKeyRef.current) {
+          lastShownRouteKeyRef.current = routeKey;
+          initialRoutePreview = {
+            originCode: nextCriteria.origin,
+            destinationCodes: rawDestList,
+          };
+        }
       }
     }
 
-    // Respiro natural antes de iniciar a resposta (evita aparecer instantaneamente seco)
-    await waitForBreathingRoom(turnStartedAt, 1850);
+    // 5. Exibe a resposta da IA IMEDIATAMENTE com streaming ágil e confortável (estilo ChatGPT/Gemini)
     setIsAiThinking(false);
-
-    // Streaming suave e cadenciado (ritmo confortável de leitura)
+    const aiMsgId = `ai-${Date.now()}`;
     const words = agentResult.assistantReply.split(' ');
     let idx = 0;
     setStreamingReply(words[0] || '');
 
-    const step = Math.max(1, Math.ceil(words.length / 46));
+    const step = Math.max(2, Math.ceil(words.length / 26));
     const interval = window.setInterval(() => {
       idx += step;
       if (idx >= words.length) {
         window.clearInterval(interval);
         setStreamingReply(null);
 
+        let willHydrateLiveDetails = false;
+        if (shouldFetchFlights) {
+          const flightQuotaCheck = checkAccountQuota({
+            accountKey: currentAccountKey,
+            plan: currentPlan,
+            isBlocked: isAccountBlocked,
+            action: 'flight',
+            policy: quotaPolicy,
+          });
+          if (!flightQuotaCheck.allowed) {
+            setLimitAlert(flightQuotaCheck);
+          } else {
+            willHydrateLiveDetails = true;
+          }
+        }
+
         const aiMsg: ChatMessage = {
-          id: `ai-${Date.now()}`,
+          id: aiMsgId,
           role: 'assistant',
           content: agentResult.assistantReply,
           timestamp: new Date().toLocaleTimeString('pt-BR', {
@@ -715,22 +707,175 @@ export function App() {
             minute: '2-digit',
           }),
           visualDestinationCodes: visualCodes,
-          routePreview,
-          inlineFlights: foundFlights,
-          liveSearchSummary,
-          destinationBundle,
+          routePreview: initialRoutePreview,
+          isLoadingDetails: willHydrateLiveDetails,
+          loadingDetailsLabel: willHydrateLiveDetails
+            ? 'Buscando voos ao vivo em BRL, hotéis reais, clima e roteiro completo...'
+            : undefined,
           scopeWarnings: agentResult.scopeWarnings,
           quickReplies: agentResult.quickReplies,
         };
         setMessages((prev) => [...prev, aiMsg]);
+
         if (a11ySettings.autoReadAloud) {
           setSpeakingMsgId(aiMsg.id);
           speakPortuguese(aiMsg.content, () => setSpeakingMsgId(null));
         }
+
+        // 6. Hidratação progressiva em segundo plano (Voos + Estúdio em PARALELO, sem pular o scroll!)
+        if (willHydrateLiveDetails) {
+          incrementAccountUsage(currentAccountKey, 'flight');
+          setUsageTick((t) => t + 1);
+
+          const safeDests =
+            Array.isArray(nextCriteria.destinations) && nextCriteria.destinations.length > 0
+              ? nextCriteria.destinations.filter((c) => !isSameMetro(c, nextCriteria.origin))
+              : visualCodes.length > 0
+                ? visualCodes.filter((c) => !isSameMetro(c, nextCriteria.origin))
+                : 'ALL';
+
+          const criteriaForSearch = buildSearchableCriteria({
+            ...nextCriteria,
+            destinations:
+              Array.isArray(safeDests) && safeDests.length > 0 ? safeDests : 'ALL',
+          });
+
+          const knownPrimaryDest =
+            Array.isArray(criteriaForSearch.destinations) &&
+            criteriaForSearch.destinations.length > 0
+              ? criteriaForSearch.destinations[0]
+              : null;
+
+          void (async () => {
+            try {
+              const defaultCheckIn =
+                criteriaForSearch.departureDateIso ||
+                new Date(Date.now() + 18 * 86400000).toISOString().slice(0, 10);
+              const stayNights = criteriaForSearch.minDays || 5;
+              const defaultCheckOut =
+                criteriaForSearch.returnDateIso ||
+                new Date(new Date(`${defaultCheckIn}T12:00:00`).getTime() + stayNights * 86400000)
+                  .toISOString()
+                  .slice(0, 10);
+
+              const flightsPromise = searchRealBrazilianFlights({
+                criteria: criteriaForSearch,
+                maxResults: 4,
+                skipAiEnrichment: true,
+              });
+              const earlyBundlePromise = knownPrimaryDest
+                ? fetchDestinationBundle({
+                    destinationCode: knownPrimaryDest,
+                    checkInIso: defaultCheckIn,
+                    checkOutIso: defaultCheckOut,
+                    nights: stayNights,
+                    passengers: criteriaForSearch.passengers || 2,
+                    bestFlightPerPerson: 0,
+                  })
+                : Promise.resolve(null);
+
+              const [searchRes, earlyBundle] = await Promise.all([
+                flightsPromise,
+                earlyBundlePromise,
+              ]);
+
+              const foundFlights = searchRes.opportunities;
+              const liveSearchSummary = searchRes.liveSearchSummary;
+              const primaryFlight = foundFlights[0];
+
+              let finalBundle = earlyBundle || undefined;
+              const targetBundleCode =
+                primaryFlight?.destinationCode || liveSearchSummary?.destinationCode || null;
+
+              if (!finalBundle && targetBundleCode) {
+                const fetched = await fetchDestinationBundle({
+                  destinationCode: targetBundleCode,
+                  checkInIso:
+                    primaryFlight?.departureDateIso ||
+                    liveSearchSummary?.departureDateIso ||
+                    defaultCheckIn,
+                  checkOutIso:
+                    primaryFlight?.returnDateIso ||
+                    liveSearchSummary?.returnDateIso ||
+                    defaultCheckOut,
+                  nights: primaryFlight?.stayDays || liveSearchSummary?.stayDays || stayNights,
+                  passengers:
+                    primaryFlight?.passengers ||
+                    liveSearchSummary?.passengers ||
+                    criteriaForSearch.passengers ||
+                    2,
+                  bestFlightPerPerson: primaryFlight?.pricePerPerson || 0,
+                });
+                if (fetched) finalBundle = fetched;
+              } else if (finalBundle && primaryFlight && primaryFlight.pricePerPerson > 0) {
+                finalBundle = {
+                  ...finalBundle,
+                  bestFlightPerPerson: primaryFlight.pricePerPerson,
+                  nights: primaryFlight.stayDays || finalBundle.nights,
+                  passengers: primaryFlight.passengers || finalBundle.passengers,
+                };
+              }
+
+              const originCode = criteriaForSearch.origin || 'GRU_CGH';
+              const routeDests = (
+                Array.isArray(criteriaForSearch.destinations) &&
+                criteriaForSearch.destinations.length > 0
+                  ? criteriaForSearch.destinations
+                  : foundFlights.length > 0
+                    ? Array.from(new Set(foundFlights.map((f) => f.destinationCode)))
+                    : liveSearchSummary
+                      ? [liveSearchSummary.destinationCode]
+                      : []
+              ).filter((c) => !isSameMetro(c, originCode));
+
+              let hydratedRoutePreview = initialRoutePreview;
+              if (!hydratedRoutePreview && routeDests.length > 0) {
+                const routeKey = `${originCode}:${routeDests.join(',')}`;
+                if (routeKey !== lastShownRouteKeyRef.current) {
+                  lastShownRouteKeyRef.current = routeKey;
+                  hydratedRoutePreview = { originCode, destinationCodes: routeDests };
+                }
+              }
+
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === aiMsgId
+                    ? {
+                        ...m,
+                        routePreview: m.routePreview || hydratedRoutePreview,
+                        inlineFlights: foundFlights,
+                        liveSearchSummary,
+                        destinationBundle: finalBundle,
+                        isLoadingDetails: false,
+                        loadingDetailsLabel: undefined,
+                      }
+                    : m
+                )
+              );
+
+              recordTelemetryEvent(userId, 'alert_config_completed');
+              recordTelemetryEvent(userId, 'alert_activated', {
+                origin: originCode,
+                opportunitiesFound: foundFlights.length,
+              });
+              if (foundFlights.length > 0) {
+                registerUserReceivedOpportunities(userId);
+              }
+            } catch {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === aiMsgId
+                    ? { ...m, isLoadingDetails: false, loadingDetailsLabel: undefined }
+                    : m
+                )
+              );
+            }
+          })();
+        }
       } else {
         setStreamingReply(words.slice(0, idx + 1).join(' '));
       }
-    }, 46);
+    }, 24);
 
     timersRef.current.push(interval);
   };
@@ -1095,22 +1240,24 @@ export function App() {
                   className="whisper-chip"
                   onClick={() =>
                     handleSendMessage(
-                      'Quero viajar de São Paulo para o Rio de Janeiro por 4 dias para 2 pessoas'
+                      'Quero planejar uma viagem para Maceió saindo de São Paulo para 2 pessoas por 5 dias'
                     )
                   }
                 >
                   <Plane size={13} />
-                  <span>Rio de Janeiro · 4 dias</span>
+                  <span>Maceió · 5 dias · 2 pessoas</span>
                 </button>
                 <button
                   type="button"
                   className="whisper-chip"
                   onClick={() =>
-                    handleSendMessage('Quero ir de Belo Horizonte para Maceió por 5 dias')
+                    handleSendMessage(
+                      'Me dê 3 exemplos de viagens incríveis pelo Brasil para inspirar minhas férias'
+                    )
                   }
                 >
-                  <MapPin size={13} />
-                  <span>Maceió · praias e hotéis</span>
+                  <Sparkles size={13} />
+                  <span>3 exemplos de viagem no Brasil</span>
                 </button>
                 <button
                   type="button"
@@ -1121,7 +1268,7 @@ export function App() {
                     )
                   }
                 >
-                  <Plane size={13} />
+                  <MapPin size={13} />
                   <span>Gramado · roteiro casal</span>
                 </button>
               </div>
@@ -1144,7 +1291,11 @@ export function App() {
             {messages.map((msg) => {
               if (msg.role === 'user') {
                 return (
-                  <div key={msg.id} className="turn-user">
+                  <div
+                    key={msg.id}
+                    ref={msg.id === lastUserMsgId ? latestUserTurnRef : undefined}
+                    className="turn-user"
+                  >
                     <div className="turn-user-pill">{msg.content}</div>
                   </div>
                 );
@@ -1206,35 +1357,68 @@ export function App() {
                       </button>
                     </div>
 
-                    {/* 1. Fotografias reais do destino (editoriais + Wikimedia ao vivo para TODAS as 74 cidades!) */}
+                    {/* 1. Galeria Editorial: SEMPRE 2 fotografias reais de cada local sugerido ou escolhido */}
                     {(visuals.length > 0 || (msg.destinationBundle?.photos && msg.destinationBundle.photos.length > 0)) && (
-                      <div className="photo-gallery">
-                        {visuals.length > 0
-                          ? visuals.map((v, idx) => (
-                              <button
-                                key={`${msg.id}-${v.code}`}
-                                type="button"
-                                className="photo-card"
-                                style={{ animationDelay: `${idx * 90}ms` }}
-                                onClick={() =>
-                                  handleSendMessage(
-                                    `Quero planejar minha viagem para ${v.city} (${v.code})!`
-                                  )
-                                }
-                              >
-                                <img src={v.image} alt={`${v.city}, ${v.state}`} loading="lazy" />
-                                <div className="photo-card-scrim">
-                                  <div className="photo-card-city">
-                                    <span>
-                                      {v.city}, {v.state}
-                                    </span>
-                                    <span className="photo-card-iata">{v.code}</span>
-                                  </div>
-                                  <div className="photo-card-caption">{v.subtitle}</div>
+                      <div className="dest-visual-showcase">
+                        {visuals.length > 0 ? (
+                          visuals.map((v, vIdx) => (
+                            <div
+                              key={`${msg.id}-${v.code}`}
+                              className="dest-showcase-group"
+                              style={{ animationDelay: `${vIdx * 90}ms` }}
+                            >
+                              <div className="dest-showcase-header">
+                                <div className="dest-showcase-title-wrap">
+                                  <span className="dest-showcase-city">
+                                    {v.city}, {v.state}
+                                  </span>
+                                  <span className="photo-card-iata">{v.code}</span>
+                                  <span className="dest-showcase-season">{v.bestSeason}</span>
                                 </div>
-                              </button>
-                            ))
-                          : (msg.destinationBundle?.photos || []).map((photo, idx) => (
+                                {visuals.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="dest-showcase-cta"
+                                    onClick={() =>
+                                      handleSendMessage(
+                                        `Quero planejar minha viagem para ${v.city} (${v.code}) saindo de São Paulo para 2 pessoas por 5 dias`
+                                      )
+                                    }
+                                  >
+                                    Planejar este destino →
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="photo-pair-grid">
+                                {v.photos.slice(0, 2).map((photo, pIdx) => (
+                                  <button
+                                    key={`${msg.id}-${v.code}-photo-${pIdx}`}
+                                    type="button"
+                                    className="photo-card"
+                                    style={{ animationDelay: `${(vIdx * 2 + pIdx) * 70}ms` }}
+                                    onClick={() =>
+                                      handleSendMessage(
+                                        `Quero planejar minha viagem para ${v.city} (${v.code})!`
+                                      )
+                                    }
+                                  >
+                                    <img
+                                      src={photo.url}
+                                      alt={`${v.city}, ${v.state} — ${photo.caption}`}
+                                      loading="lazy"
+                                    />
+                                    <div className="photo-card-scrim">
+                                      <div className="photo-card-caption">{photo.caption}</div>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="photo-pair-grid">
+                            {(msg.destinationBundle?.photos || []).slice(0, 2).map((photo, idx) => (
                               <a
                                 key={`${msg.id}-live-photo-${idx}`}
                                 href={photo.url}
@@ -1257,6 +1441,19 @@ export function App() {
                                 </div>
                               </a>
                             ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Progresso inline não-bloqueante enquanto voos e roteiro completo carregam em paralelo */}
+                    {msg.isLoadingDetails && (
+                      <div className="inline-hydrating-pill" role="status" aria-live="polite">
+                        <span className="inline-hydrating-dot" aria-hidden="true" />
+                        <span>
+                          {msg.loadingDetailsLabel ||
+                            'Buscando voos ao vivo em BRL, hotéis e roteiro completo...'}
+                        </span>
                       </div>
                     )}
 
@@ -1333,6 +1530,20 @@ export function App() {
 
             <div ref={chatEndRef} />
           </main>
+
+          {/* Botão flutuante opcional estilo ChatGPT/Gemini (só aparece se houver conteúdo abaixo) */}
+          {showScrollBottom && (
+            <button
+              type="button"
+              className="scroll-bottom-fab"
+              onClick={() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+              aria-label="Ir para o final da conversa"
+              title="Ir para o final da conversa"
+            >
+              <ArrowDown size={15} aria-hidden="true" />
+              <span>Ver mais abaixo</span>
+            </button>
+          )}
 
           {/* Dock Flutuante Inferior Limpo com Respiro Generoso */}
           <div className="bottom-dock">

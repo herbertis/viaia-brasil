@@ -103,14 +103,51 @@ const SORTED_AIRPORT_ALIASES: Array<{ alias: string; code: string; regex: RegExp
     }))
 ).sort((a, b) => b.alias.length - a.alias.length);
 
+export function isSameMetro(codeA?: string | null, codeB?: string | null): boolean {
+  if (!codeA || !codeB) return false;
+  const a = codeA.toUpperCase();
+  const b = codeB.toUpperCase();
+  if (a === b) return true;
+  const groups = [
+    new Set(['GRU', 'CGH', 'GRU_CGH']),
+    new Set(['GIG', 'SDU']),
+    new Set(['CNF', 'PLU']),
+  ];
+  return groups.some((g) => g.has(a) && g.has(b));
+}
+
+export function detectSimpleGreeting(rawMessage: string): {
+  isGreeting: boolean;
+  salutation: 'bom_dia' | 'boa_tarde' | 'boa_noite' | 'ola';
+} {
+  const clean = normalizePt(rawMessage)
+    .replace(/[!?.,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || clean.length > 48) {
+    return { isGreeting: false, salutation: 'ola' };
+  }
+  const greetingPattern =
+    /^(?:ola|oi|oie|oii|opa|e ai|eai|fala|salve|hello|hi|bom dia|boa tarde|boa noite)(?:\s+(?:viaia|via ia|ia|pessoal|amigo|amiga|tudo bem|tudo bom|td bem|td bom|como vai|como voce esta|como vc esta|beleza|blz))*$/;
+  if (!greetingPattern.test(clean)) {
+    return { isGreeting: false, salutation: 'ola' };
+  }
+  if (clean.startsWith('bom dia')) return { isGreeting: true, salutation: 'bom_dia' };
+  if (clean.startsWith('boa tarde')) return { isGreeting: true, salutation: 'boa_tarde' };
+  if (clean.startsWith('boa noite')) return { isGreeting: true, salutation: 'boa_noite' };
+  return { isGreeting: true, salutation: 'ola' };
+}
+
 function matchFirstAirportInChunk(chunk: string): string | null {
   const clean = chunk.trim();
   if (!clean) return null;
   if (
-    /\bsao paulo\b/.test(clean) &&
+    (/\bsao paulo\b/.test(clean) || /\bsp\b/.test(clean)) &&
     !/\bguarulhos\b/.test(clean) &&
     !/\bcongonhas\b/.test(clean) &&
-    !/\bsao jose\b/.test(clean)
+    !/\bsao jose\b/.test(clean) &&
+    !/\bcampinas\b/.test(clean) &&
+    !/\bribeirao\b/.test(clean)
   ) {
     return 'GRU_CGH';
   }
@@ -126,11 +163,7 @@ function matchAllAirportsInChunk(chunk: string, excludeCode?: string | null): st
 
   for (const item of SORTED_AIRPORT_ALIASES) {
     if (item.regex.test(remaining)) {
-      if (
-        item.code !== excludeCode &&
-        !(excludeCode === 'GRU_CGH' && (item.code === 'GRU' || item.code === 'CGH')) &&
-        !found.includes(item.code)
-      ) {
+      if (!isSameMetro(item.code, excludeCode) && !found.includes(item.code)) {
         found.push(item.code);
       }
       // Remove trecho casado para não casar sub-palavras (ex: "rio" dentro de "rio preto")
@@ -143,33 +176,54 @@ function matchAllAirportsInChunk(chunk: string, excludeCode?: string | null): st
 /**
  * Detecta aeroportos mencionados em linguagem natural (origem vs destino)
  * cobrindo TODA a malha aérea nacional (todos os 27 estados e capitais + interior).
+ * Suporta tanto "saindo de X para Y" quanto "para Y, saindo de X" sem nunca trocar origem e destino.
  */
-function detectMentionedAirports(lower: string): {
+export function detectMentionedAirports(rawOrLower: string): {
   originCode: string | null;
   destinationCodes: string[];
 } {
+  const lower = normalizePt(rawOrLower);
   let originCode: string | null = null;
   const destinationCodes: string[] = [];
 
-  // 1. Padrão direto "de/saindo de X para/pra/pro/ate Y"
-  const pairMatch = lower.match(
-    /(?:saindo d[eoa]|partindo d[eoa]|saio d[eoa]|sair d[eoa]|voo d[eoa]|viajar d[eoa]|ir d[eoa]|d[eoa])\s+([a-z\s-]{2,36}?)\s+(?:para|pra|pro|rumo a|ate)\s+([a-z,\s-]{2,55}?)(?:\s+(?:de|do|da|entre|a partir|em|por|com|no|na|nos|nas|dia|dias|adulto|adultos|pessoa|pessoas|ate r|r\$|\d|\.)|$)/
+  // 1A. Padrão direto: "saindo de X para Y" / "de X para Y"
+  const forwardPairMatch = lower.match(
+    /(?:saindo d[eoa]|partindo d[eoa]|saio d[eoa]|sair d[eoa]|voo d[eoa]|viajar d[eoa]|ir d[eoa]|d[eoa])\s+([a-z\s-]{2,34}?)\s*,?\s*(?:para|pra|pro|rumo a|ate)\s+([a-z\s-]{2,45}?)(?:\s*(?:,|\.|;|\b(?:de|do|da|entre|a partir|em|por|com|no|na|nos|nas|dia|dias|adulto|adultos|pessoa|pessoas|ate r|r\$|\d)\b)|$)/
   );
 
-  if (pairMatch) {
-    const orig = matchFirstAirportInChunk(pairMatch[1]);
+  if (forwardPairMatch) {
+    const orig = matchFirstAirportInChunk(forwardPairMatch[1]);
     if (orig) originCode = orig;
 
-    const dests = matchAllAirportsInChunk(pairMatch[2], originCode);
+    const dests = matchAllAirportsInChunk(forwardPairMatch[2], originCode);
     for (const d of dests) {
       if (!destinationCodes.includes(d)) destinationCodes.push(d);
     }
   }
 
-  // 2. Padrão explícito só de origem: "saindo de X" / "saio de X" / "viajar de X" / "origem X"
+  // 1B. Padrão invertido: "para Y, saindo de X" / "viagem para Y saindo de X"
+  if (!originCode || destinationCodes.length === 0) {
+    const reversePairMatch = lower.match(
+      /(?:para|pra|pro|rumo a|destino|visitar|conhecer)\s+([a-z\s-]{2,42}?)\s*(?:,|\s)+\s*(?:saindo d[eoa]|partindo d[eoa]|saio d[eoa]|sair d[eoa]|origem(?:\s+em|\s+d[eoa])?)\s+([a-z\s-]{2,34}?)(?:\s*(?:,|\.|;|\b(?:em|por|com|no|na|nos|nas|dia|dias|adulto|adultos|pessoa|pessoas|ate r|r\$|\d)\b)|$)/
+    );
+    if (reversePairMatch) {
+      const orig = matchFirstAirportInChunk(reversePairMatch[2]);
+      if (orig) originCode = orig;
+
+      const dests = matchAllAirportsInChunk(reversePairMatch[1], originCode);
+      if (dests.length > 0) {
+        destinationCodes.length = 0;
+        for (const d of dests) {
+          if (!destinationCodes.includes(d)) destinationCodes.push(d);
+        }
+      }
+    }
+  }
+
+  // 2. Padrão explícito só de origem: "saindo de X" / "saio de X" / "origem X"
   if (!originCode) {
     const explicitOriginMatch = lower.match(
-      /(?:saindo d[eoa]|partindo d[eoa]|origem|saio d[eoa]|sair d[eoa]|viajar d[eoa]|voo d[eoa])\s+([a-z\s-]{2,34}?)(?:\s+(?:para|pra|pro|rumo|com|em|por|de|\d|,|\.)|$)/
+      /(?:saindo d[eoa]|partindo d[eoa]|origem(?:\s+em|\s+d[eoa])?|saio d[eoa]|sair d[eoa]|viajar d[eoa]|voo d[eoa])\s+([a-z\s-]{2,34}?)(?:\s*(?:,|\.|;|\b(?:para|pra|pro|rumo|com|em|por|de|dia|dias|pessoa|pessoas|adulto|adultos|\d)\b)|$)/
     );
     if (explicitOriginMatch) {
       originCode = matchFirstAirportInChunk(explicitOriginMatch[1]);
@@ -189,7 +243,7 @@ function detectMentionedAirports(lower: string): {
   // 3. Padrão explícito só de destino: "para X" / "ir pra X" / "destino X"
   if (destinationCodes.length === 0) {
     const explicitDestMatch = lower.match(
-      /(?:para|pra|pro|rumo a|destino|visitar|conhecer)\s+([a-z,\s-]{2,55}?)(?:\s+(?:em|por|saindo|de|ate|com|no|na|dia|dias|adulto|adultos|pessoa|pessoas|\.)|$)/
+      /(?:para|pra|pro|rumo a|destino|visitar|conhecer)\s+([a-z\s-]{2,48}?)(?:\s*(?:,|\.|;|\b(?:em|por|saindo|partindo|saio|origem|de|do|da|ate|com|no|na|dia|dias|adulto|adultos|pessoa|pessoas|\d)\b)|$)/
     );
     if (explicitDestMatch) {
       const dests = matchAllAirportsInChunk(explicitDestMatch[1], originCode);
@@ -213,7 +267,9 @@ function detectMentionedAirports(lower: string): {
     }
   }
 
-  return { originCode, destinationCodes };
+  // Garantia absoluta: destino NUNCA pode ser a mesma cidade/região metropolitana da origem
+  const safeDests = destinationCodes.filter((d) => !isSameMetro(d, originCode));
+  return { originCode, destinationCodes: safeDests };
 }
 
 export function processUserMessage(
