@@ -1301,10 +1301,6 @@ export function buildRealBookingLinks(params: {
     const [y, m, d] = iso.split('-');
     return y && m && d ? `${d}-${m}-${y}` : iso;
   };
-  const toMMDDYYYY = (iso: string) => {
-    const [y, m, d] = iso.split('-');
-    return y && m && d ? `${m}/${d}/${y}` : iso;
-  };
 
   const skyscannerUrl = `https://www.skyscanner.com.br/transporte/passagens-aereas/${orig.toLowerCase()}/${dest.toLowerCase()}/${toYYMMDD(
     departureDateIso
@@ -1312,16 +1308,14 @@ export function buildRealBookingLinks(params: {
     directOnly ? '&preferdirects=true' : ''
   }`;
 
-  // 4. Portais oficiais das companhias brasileiras PRÉ-PREENCHIDOS com rota, datas e passageiros!
+  // 4. Portais oficiais das companhias brasileiras
+  // Nota: a página interna /selecao-voo da Azul exige token de sessão iniciado na home (caso contrário
+  // exibe "Total 0 viajantes" e "Ops! Tivemos um problema"). Por isso abrimos o portal oficial limpo.
   const latamUrl = `https://www.latamairlines.com/br/pt/oferta-voos?origin=${orig}&outbound=${departureDateIso}T12%3A00%3A00.000Z&destination=${dest}&inbound=${returnDateIso}T12%3A00%3A00.000Z&adt=${pax}&chd=0&inf=0&trip=RT&cabin=Economy&redemption=false`;
   const golUrl = `https://b2c.voegol.com.br/compra/busca-parceiros?pv=br&tipo=DF&de=${orig}&para=${dest}&ida=${toDDMMYYYY(
     departureDateIso
   )}&volta=${toDDMMYYYY(returnDateIso)}&ADT=${pax}&CHD=0&INF=0`;
-  const azulUrl = `https://www.voeazul.com.br/br/pt/home/selecao-voo?c[0].ds=${orig}&c[0].std=${encodeURIComponent(
-    toMMDDYYYY(departureDateIso)
-  )}&c[0].as=${dest}&c[1].ds=${dest}&c[1].std=${encodeURIComponent(
-    toMMDDYYYY(returnDateIso)
-  )}&c[1].as=${orig}&p[0].t=ADT&p[0].c=${pax}&p[0].cp=false&f.dl=3&f.dr=3&cc=BRL`;
+  const azulUrl = 'https://www.voeazul.com.br/br/pt/home';
 
   // CTA principal: SEMPRE abre o site oficial brasileiro da companhia aérea (nunca redireciona para sites estrangeiros!)
   let primaryAirlineUrl = googleFlightsUrl;
@@ -1335,7 +1329,7 @@ export function buildRealBookingLinks(params: {
     primaryLabel = `Abrir oferta na GOL (${orig} → ${dest})`;
   } else if (airlineCode === 'AD' || airlineCode === '2F') {
     primaryAirlineUrl = azulUrl;
-    primaryLabel = `Abrir oferta na ${airline.shortName} (${orig} → ${dest})`;
+    primaryLabel = `Abrir site oficial da ${airline.shortName}`;
   } else if (airlineCode === 'E4') {
     primaryAirlineUrl = 'https://voeabaete.com.br/';
     primaryLabel = 'Abrir site oficial da Abaeté';
