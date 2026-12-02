@@ -14,6 +14,7 @@ import {
   Sparkles,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   detectVisualDestinations,
@@ -641,6 +642,120 @@ export function App() {
     countdownNowMs
   );
 
+  // Notificação efêmera e não-intrusiva de cota (evita barra fixa atrapalhando a leitura!):
+  // 1) Avisa 1x no início que o usuário tem 5 mensagens grátis e some automaticamente após 4,5s
+  // 2) Só reaparece quando estiver próximo do limite (restando 1 msg ou voos esgotados) e também pode sumir/fechar
+  const [floatingQuotaNotice, setFloatingQuotaNotice] = useState<{
+    text: string;
+    tone: 'info' | 'warning';
+    showUpgrade: boolean;
+  } | null>(null);
+  const initialQuotaToastShownRef = useRef(false);
+  const lastWarnToastKeyRef = useRef('');
+  const quotaToastTimerRef = useRef<number | null>(null);
+
+  const showEphemeralQuotaNotice = useCallback(
+    (
+      notice: { text: string; tone: 'info' | 'warning'; showUpgrade: boolean },
+      durationMs: number
+    ) => {
+      if (quotaToastTimerRef.current) {
+        window.clearTimeout(quotaToastTimerRef.current);
+      }
+      setFloatingQuotaNotice(notice);
+      quotaToastTimerRef.current = window.setTimeout(() => {
+        setFloatingQuotaNotice(null);
+        quotaToastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (quotaToastTimerRef.current) {
+        window.clearTimeout(quotaToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Primeiro alerta único: "Você tem 5 mensagens gratuitas neste ciclo de 24h" -> some após 4,5s
+  useEffect(() => {
+    if (
+      activeView !== 'home' ||
+      currentPlan !== 'free' ||
+      !messageQuota.allowed ||
+      initialQuotaToastShownRef.current
+    ) {
+      return;
+    }
+    initialQuotaToastShownRef.current = true;
+    const raf = window.requestAnimationFrame(() => {
+      showEphemeralQuotaNotice(
+        {
+          text:
+            messageQuota.used === 0
+              ? `Plano Grátis: você tem ${messageQuota.limit} mensagens gratuitas neste ciclo de 24h.`
+              : `Plano Grátis: restam ${messageQuota.remaining} de ${messageQuota.limit} mensagens gratuitas.`,
+          tone: 'info',
+          showUpgrade: false,
+        },
+        4500
+      );
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    activeView,
+    currentPlan,
+    messageQuota.allowed,
+    messageQuota.limit,
+    messageQuota.remaining,
+    messageQuota.used,
+    showEphemeralQuotaNotice,
+  ]);
+
+  // Alerta de proximidade do limite (só dispara quando restar 1 mensagem ou voos esgotarem)
+  useEffect(() => {
+    if (activeView !== 'home' || currentPlan !== 'free' || !messageQuota.allowed) return;
+
+    const isLastMessage = messageQuota.remaining === 1 && messageQuota.used > 0;
+    const flightsExhausted = !flightQuota.allowed;
+    if (!isLastMessage && !flightsExhausted) return;
+
+    const warnKey = `${isLastMessage ? `last-msg-${messageQuota.used}` : ''}|${flightsExhausted ? `no-flight-${flightQuota.used}` : ''}`;
+    if (warnKey === lastWarnToastKeyRef.current) return;
+    lastWarnToastKeyRef.current = warnKey;
+
+    const raf = window.requestAnimationFrame(() => {
+      showEphemeralQuotaNotice(
+        {
+          text: isLastMessage
+            ? `Atenção: falta apenas 1 mensagem gratuita (${messageQuota.used}/${messageQuota.limit}).`
+            : `Buscas de voos ao vivo esgotadas (${flightQuota.used}/${flightQuota.limit})${
+                flightCountdown.isActive ? ` · libera em ${flightCountdown.compact}` : ' · libera em 24h'
+              }.`,
+          tone: 'warning',
+          showUpgrade: true,
+        },
+        6500
+      );
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    activeView,
+    currentPlan,
+    messageQuota.allowed,
+    messageQuota.remaining,
+    messageQuota.used,
+    messageQuota.limit,
+    flightQuota.allowed,
+    flightQuota.used,
+    flightQuota.limit,
+    flightCountdown.isActive,
+    flightCountdown.compact,
+    showEphemeralQuotaNotice,
+  ]);
+
   const handleSendMessage = async (customText?: string) => {
     if (isAiThinking || streamingReply) return;
 
@@ -1167,13 +1282,13 @@ export function App() {
         {isLocked ? (
           <div className="quota-blocked-banner" role="alert">
             <div className="quota-blocked-copy">
-              <Lock size={16} aria-hidden="true" />
+              <Lock size={15} aria-hidden="true" />
               <div>
-                <strong>{messageQuota.headline || 'Você atingiu o limite gratuito'}</strong>
+                <strong>Limite gratuito atingido · libera em 24h</strong>
                 <span>
                   {msgCountdown.isActive
-                    ? `Nova liberação gratuita neste dispositivo/IP em ${msgCountdown.unlockTimeLabel}. Assine um plano para desbloquear imediatamente ou aguarde o contador.`
-                    : messageQuota.detail}
+                    ? `Libera em ${msgCountdown.unlockTimeLabel} ou assine para continuar agora.`
+                    : 'Assine ViaIA Plus ou Pro para desbloquear imediatamente.'}
                 </span>
               </div>
             </div>
@@ -1183,7 +1298,7 @@ export function App() {
                   className="quota-countdown-pill"
                   aria-label={`Tempo restante para nova liberação gratuita: ${msgCountdown.hms}`}
                 >
-                  <Clock size={13} aria-hidden="true" />
+                  <Clock size={12} aria-hidden="true" />
                   <span>{msgCountdown.hms}</span>
                 </span>
               )}
@@ -1192,8 +1307,8 @@ export function App() {
                 className="btn btn-primary btn-sm"
                 onClick={() => navigateToView('plans')}
               >
-                <Crown size={14} aria-hidden="true" />
-                <span>Assinar agora · Liberar</span>
+                <Crown size={13} aria-hidden="true" />
+                <span>Assinar</span>
               </button>
               {!user && (
                 <button
@@ -1207,26 +1322,38 @@ export function App() {
             </div>
           </div>
         ) : (
-          (currentPlan === 'free' && (messageQuota.used > 0 || !flightQuota.allowed)) && (
+          floatingQuotaNotice && (
             <div
-              className={`quota-whisper-bar ${messageQuota.isNearLimit || !flightQuota.allowed ? 'is-warning' : ''}`}
+              className={`quota-floating-toast ${floatingQuotaNotice.tone === 'warning' ? 'is-warning' : ''}`}
               role="status"
+              aria-live="polite"
             >
-              <span>
+              <span className="quota-floating-text">
                 <Sparkles size={12} aria-hidden="true" />
-                {!flightQuota.allowed
-                  ? `Buscas de voos ao vivo esgotadas no Grátis (${flightQuota.used}/${flightQuota.limit})${
-                      flightCountdown.isActive ? ` · libera em ${flightCountdown.hms}` : ' · libera em 24h'
-                    }`
-                  : `Plano Grátis: ${messageQuota.remaining} de ${messageQuota.limit} mensagens restantes neste ciclo de 24h`}
+                <span>{floatingQuotaNotice.text}</span>
               </span>
-              <button
-                type="button"
-                className="quota-upgrade-link"
-                onClick={() => navigateToView('plans')}
-              >
-                {!flightQuota.allowed ? 'Assinar e liberar agora' : 'Fazer upgrade'}
-              </button>
+              <div className="quota-floating-actions">
+                {floatingQuotaNotice.showUpgrade && (
+                  <button
+                    type="button"
+                    className="quota-upgrade-link"
+                    onClick={() => {
+                      setFloatingQuotaNotice(null);
+                      navigateToView('plans');
+                    }}
+                  >
+                    Fazer upgrade
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="quota-toast-close"
+                  onClick={() => setFloatingQuotaNotice(null)}
+                  aria-label="Fechar aviso de mensagens"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )
         )}
@@ -1256,10 +1383,10 @@ export function App() {
               placeholder={
                 isLocked
                   ? msgCountdown.isActive
-                    ? `Limite gratuito atingido — libera em ${msgCountdown.hms} ou assine ViaIA Plus/Pro...`
-                    : 'Limite gratuito atingido — assine o ViaIA Plus ou Pro para liberar agora...'
+                    ? `Libera em ${msgCountdown.hms} · ou assine`
+                    : 'Limite atingido · assine para liberar'
                   : isListening
-                    ? 'Ouvindo sua voz em português...'
+                    ? 'Ouvindo você...'
                     : placeholder
               }
               value={inputText}
@@ -1465,7 +1592,7 @@ export function App() {
                 </p>
               </div>
 
-              {renderPromptBox('Ex: Quero viajar de São Paulo para Florianópolis por 5 dias...')}
+              {renderPromptBox('Para onde vamos viajar?')}
 
               <div className="whisper-chips" aria-label="Sugestões rápidas de viagem">
                 <button
@@ -1805,7 +1932,7 @@ export function App() {
 
           {/* Dock Flutuante Inferior Limpo com Respiro Generoso */}
           <div className="bottom-dock">
-            {renderPromptBox('Responda por texto ou toque no microfone para falar...')}
+            {renderPromptBox('Escreva sua mensagem...')}
           </div>
         </>
       )}

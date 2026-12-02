@@ -7442,3 +7442,190 @@ textarea.prompt-input {
   font-size: 0.72rem;
   color: var(--text-muted);
 }
+
+/* ============================================================================
+   AJUSTE FINO: NOTIFICAÇÃO EFÊMERA DE COTA + INPUT CLEAN 1-LINHA (DESKTOP/MOBILE)
+   ============================================================================ */
+
+.composer-shell {
+  position: relative;
+}
+
+.composer-box {
+  align-items: center;
+  padding: 0.46rem 0.52rem 0.46rem 1.15rem;
+  min-height: 3.25rem;
+}
+
+textarea.prompt-input {
+  font-size: 0.96rem;
+  line-height: 1.45;
+  padding: 0.36rem 0;
+  min-height: 2.15rem;
+  max-height: 7.5rem;
+}
+
+textarea.prompt-input:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 2.15rem;
+  min-height: 2.15rem;
+}
+
+textarea.prompt-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.58;
+  font-weight: 400;
+}
+
+.quota-floating-toast {
+  position: absolute;
+  bottom: calc(100% + 0.55rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(100%, 38rem);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.44rem 0.72rem 0.44rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  z-index: 32;
+  animation: viaiaToastFloatIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.quota-floating-toast.is-warning {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(24, 18, 8, 0.9);
+  color: #fde68a;
+}
+
+[data-theme='light'] .quota-floating-toast.is-warning {
+  background: rgba(255, 251, 235, 0.96);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.4);
+}
+
+.quota-floating-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.quota-floating-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.quota-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 0;
+  transition: opacity 150ms ease, background 150ms ease;
+}
+
+.quota-toast-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@keyframes viaiaToastFloatIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.quota-blocked-banner {
+  margin-bottom: 0.45rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 1rem;
+}
+
+@media (max-width: 640px) {
+  .bottom-dock {
+    padding: 0.45rem 0.7rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .composer-box {
+    padding: 0.34rem 0.4rem 0.34rem 0.92rem;
+    border-radius: 1.55rem;
+    min-height: 2.85rem;
+    gap: 0.4rem;
+  }
+
+  textarea.prompt-input {
+    font-size: 16px;
+    line-height: 1.35;
+    padding: 0.28rem 0;
+    min-height: 1.9rem;
+    max-height: 6.5rem;
+  }
+
+  textarea.prompt-input:placeholder-shown {
+    height: 1.9rem;
+    min-height: 1.9rem;
+  }
+
+  .composer-actions {
+    gap: 0.28rem;
+  }
+
+  .mic-circle-btn,
+  .send-circle-btn {
+    width: 2.18rem;
+    height: 2.18rem;
+  }
+
+  .quota-floating-toast {
+    width: calc(100% - 0.2rem);
+    max-width: 100%;
+    border-radius: 0.9rem;
+    padding: 0.48rem 0.65rem 0.48rem 0.78rem;
+    font-size: 0.74rem;
+    line-height: 1.35;
+  }
+
+  .quota-blocked-banner {
+    padding: 0.6rem 0.72rem;
+    gap: 0.55rem;
+  }
+
+  .quota-blocked-copy strong {
+    font-size: 0.8rem;
+  }
+
+  .quota-blocked-copy span {
+    font-size: 0.73rem;
+  }
+
+  .scroll-bottom-fab {
+    bottom: 5.4rem;
+  }
+}
