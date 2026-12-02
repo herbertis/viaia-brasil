@@ -14,6 +14,8 @@ export interface IpDeviceRecord {
   dateKey: string;
   messagesUsed: number;
   flightSearchesUsed: number;
+  limitReachedAt: string | null;
+  resetAt: string | null;
   totalVisits: number;
   plan: PlanId;
   userEmail: string | null;
@@ -358,13 +360,43 @@ async function saveIpRegistry(registry: Record<string, IpDeviceRecord>): Promise
   writeLocalStore({ ...local, registry: trimmed });
 }
 
+const COOLDOWN_24H_MS = 24 * 60 * 60 * 1000;
+
 function normalizeRecordForToday(record: IpDeviceRecord, todayKey: string): IpDeviceRecord {
-  if (record.dateKey === todayKey) return record;
+  // Regra estrita de 24 horas corridas a partir do momento em que o IP atingiu o limite!
+  if (record.resetAt) {
+    const resetMs = new Date(record.resetAt).getTime();
+    if (Number.isFinite(resetMs)) {
+      if (Date.now() < resetMs) {
+        // Ainda dentro da janela de 24h: mantém consumo e trava ativos mesmo se virar meia-noite
+        return record;
+      }
+      // 24 horas completas se passaram: libera automaticamente!
+      return {
+        ...record,
+        dateKey: todayKey,
+        messagesUsed: 0,
+        flightSearchesUsed: 0,
+        limitReachedAt: null,
+        resetAt: null,
+      };
+    }
+  }
+
+  if (record.dateKey === todayKey) {
+    return {
+      ...record,
+      limitReachedAt: record.limitReachedAt ?? null,
+      resetAt: record.resetAt ?? null,
+    };
+  }
   return {
     ...record,
     dateKey: todayKey,
     messagesUsed: 0,
     flightSearchesUsed: 0,
+    limitReachedAt: null,
+    resetAt: null,
   };
 }
 
@@ -389,6 +421,7 @@ function evaluateIpQuota(params: {
       remaining: 0,
       isNearLimit: true,
       plan,
+      resetAt: null,
       headline: 'Acesso temporariamente bloqueado neste dispositivo',
       detail:
         'Este endereço IP ou conta está com acesso restrito pela administração da ViaIA. Entre em contato com o suporte ou tente novamente mais tarde.',
@@ -403,6 +436,7 @@ function evaluateIpQuota(params: {
       remaining: 999,
       isNearLimit: false,
       plan,
+      resetAt: null,
     };
   }
 
@@ -411,7 +445,7 @@ function evaluateIpQuota(params: {
 
   if (used >= limit) {
     if (plan === 'free' && !policy.enforceFreeBlock) {
-      return { allowed: true, used, limit, remaining: 0, isNearLimit: true, plan };
+      return { allowed: true, used, limit, remaining: 0, isNearLimit: true, plan, resetAt: null };
     }
     const reason: QuotaBlockReason =
       plan === 'free'
@@ -422,19 +456,26 @@ function evaluateIpQuota(params: {
           ? 'plan_messages_limit'
           : 'plan_flights_limit';
 
+    const effectiveResetAt =
+      record.resetAt || new Date(Date.now() + COOLDOWN_24H_MS).toISOString();
+    const retryAfterSeconds = Math.max(
+      0,
+      Math.ceil((new Date(effectiveResetAt).getTime() - Date.now()) / 1000)
+    );
+
     const headline =
       plan === 'free'
         ? action === 'message'
-          ? `Limite diário do plano Grátis atingido (${used}/${limit} mensagens)`
-          : `Limite de buscas ao vivo do plano Grátis atingido (${used}/${limit})`
+          ? 'Você atingiu seu limite gratuito — nova liberação em 24 horas'
+          : 'Limite gratuito de buscas ao vivo atingido — libera em 24 horas'
         : action === 'message'
-          ? `Cota diária do plano ${plan.toUpperCase()} atingida (${used}/${limit})`
-          : `Cota diária de buscas do plano ${plan.toUpperCase()} atingida (${used}/${limit})`;
+          ? `Limite do plano ${plan.toUpperCase()} atingido — renova em 24 horas`
+          : `Limite de buscas do plano ${plan.toUpperCase()} atingido — renova em 24 horas`;
 
     const detail =
       plan === 'free'
-        ? `O plano Grátis libera ${policy.rules.free.dailyMessages} mensagens e ${policy.rules.free.dailyFlightSearches} buscas ao vivo por dia neste dispositivo/IP para manter nossas IAs gratuitas estáveis. Faça upgrade para o ViaIA Plus (40 msgs/dia) ou ViaIA Pro (150 msgs/dia).`
-        : 'Sua cota diária será renovada automaticamente às 00h (horário de Brasília), ou solicite upgrade no menu Planos.';
+        ? `O plano Grátis libera ${policy.rules.free.dailyMessages} mensagens e ${policy.rules.free.dailyFlightSearches} buscas ao vivo a cada 24 horas neste dispositivo/IP. Assine o ViaIA Plus (R$ 19,90/mês) ou ViaIA Pro (R$ 39,90/mês) para desbloquear imediatamente, ou aguarde o contador zerar.`
+        : 'Você atingiu o limite do seu plano neste ciclo de 24 horas. Faça upgrade para continuar agora ou aguarde o contador zerar automaticamente.';
 
     return {
       allowed: false,
@@ -444,6 +485,8 @@ function evaluateIpQuota(params: {
       remaining: 0,
       isNearLimit: true,
       plan,
+      resetAt: effectiveResetAt,
+      retryAfterSeconds,
       headline,
       detail,
     };
@@ -456,6 +499,7 @@ function evaluateIpQuota(params: {
     remaining,
     isNearLimit,
     plan,
+    resetAt: record.resetAt ?? null,
   };
 }
 
@@ -478,6 +522,8 @@ function buildUpsertedRecord(
     dateKey: todayKey,
     messagesUsed: base?.messagesUsed ?? 0,
     flightSearchesUsed: base?.flightSearchesUsed ?? 0,
+    limitReachedAt: base?.limitReachedAt ?? null,
+    resetAt: base?.resetAt ?? null,
     totalVisits: (base?.totalVisits ?? 0) + (incrementVisit ? 1 : 0),
     plan: userCtx.email ? plan : 'free',
     userEmail: userCtx.email ? userCtx.email.toLowerCase() : null,
@@ -583,12 +629,27 @@ export async function consumeIpQuota(
     };
   }
 
+  const nextMsgs = action === 'message' ? current.messagesUsed + 1 : current.messagesUsed;
+  const nextFlights =
+    action === 'flight' ? current.flightSearchesUsed + 1 : current.flightSearchesUsed;
+  const rule = policy.rules[current.plan] || policy.rules.free;
+  const shouldEnforceLock =
+    !current.isUnlimitedOverride && (current.plan !== 'free' || policy.enforceFreeBlock);
+  const reachedNow =
+    shouldEnforceLock &&
+    ((action === 'message' && nextMsgs >= rule.dailyMessages) ||
+      (action === 'flight' && nextFlights >= rule.dailyFlightSearches));
+  const nowIso = new Date().toISOString();
+
   const updated: IpDeviceRecord = {
     ...current,
-    messagesUsed: action === 'message' ? current.messagesUsed + 1 : current.messagesUsed,
-    flightSearchesUsed:
-      action === 'flight' ? current.flightSearchesUsed + 1 : current.flightSearchesUsed,
-    lastSeenAt: new Date().toISOString(),
+    messagesUsed: nextMsgs,
+    flightSearchesUsed: nextFlights,
+    limitReachedAt: current.limitReachedAt || (reachedNow ? nowIso : null),
+    resetAt:
+      current.resetAt ||
+      (reachedNow ? new Date(Date.now() + COOLDOWN_24H_MS).toISOString() : null),
+    lastSeenAt: nowIso,
   };
 
   registry[client.ip] = updated;
@@ -702,12 +763,14 @@ export async function runAdminIpAction(
         dateKey: todayKey,
         messagesUsed: 0,
         flightSearchesUsed: 0,
+        limitReachedAt: null,
+        resetAt: null,
       };
     }
     await saveIpRegistry(registry);
     return {
       ok: true,
-      message: `Cotas zeradas remotamente para todos os ${Object.keys(registry).length} dispositivos/IPs.`,
+      message: `Cotas e travas de 24h zeradas remotamente para todos os ${Object.keys(registry).length} dispositivos/IPs.`,
     };
   }
 
@@ -731,12 +794,14 @@ export async function runAdminIpAction(
       dateKey: todayKey,
       messagesUsed: 0,
       flightSearchesUsed: 0,
+      limitReachedAt: null,
+      resetAt: null,
       isBlocked: false,
     };
     await saveIpRegistry(registry);
     return {
       ok: true,
-      message: `Cota do IP ${cleanIp} zerada remotamente (0 msgs · 0 voos). O dispositivo já pode usar novamente.`,
+      message: `Cota e trava de 24h do IP ${cleanIp} zeradas remotamente (0 msgs · 0 voos). O dispositivo já pode usar novamente.`,
     };
   }
 
@@ -754,17 +819,20 @@ export async function runAdminIpAction(
 
   if (action === 'simulate_limit') {
     const rule = policy.rules[rec.plan] || policy.rules.free;
+    const nowIso = new Date().toISOString();
     registry[cleanIp] = {
       ...rec,
       dateKey: todayKey,
       isUnlimitedOverride: false,
       messagesUsed: rule.dailyMessages,
       flightSearchesUsed: rule.dailyFlightSearches,
+      limitReachedAt: nowIso,
+      resetAt: new Date(Date.now() + COOLDOWN_24H_MS).toISOString(),
     };
     await saveIpRegistry(registry);
     return {
       ok: true,
-      message: `Limite diário (${rule.dailyMessages} msgs · ${rule.dailyFlightSearches} voos) aplicado remotamente ao IP ${cleanIp}.`,
+      message: `Limite atingido + trava de 24h aplicada remotamente ao IP ${cleanIp}.`,
     };
   }
 

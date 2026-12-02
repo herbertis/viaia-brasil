@@ -184,6 +184,8 @@ export interface ServerIpDeviceRecord {
   dateKey: string;
   messagesUsed: number;
   flightSearchesUsed: number;
+  limitReachedAt?: string | null;
+  resetAt?: string | null;
   totalVisits: number;
   plan: PlanId;
   userEmail: string | null;

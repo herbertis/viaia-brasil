@@ -16,6 +16,8 @@ export interface DailyUsageRecord {
   dateKey: string;
   messagesUsed: number;
   flightSearchesUsed: number;
+  limitReachedAt?: string | null;
+  resetAt?: string | null;
   updatedAt: string;
 }
 
@@ -34,8 +36,56 @@ export interface QuotaCheckResult {
   remaining: number;
   isNearLimit: boolean;
   plan: PlanId;
+  resetAt?: string | null;
+  retryAfterSeconds?: number;
   headline?: string;
   detail?: string;
+}
+
+export const COOLDOWN_24H_MS = 24 * 60 * 60 * 1000;
+
+export function formatCountdownClock(resetAtIso?: string | null, nowMs = Date.now()): {
+  isActive: boolean;
+  remainingMs: number;
+  hms: string;
+  compact: string;
+  unlockTimeLabel: string;
+} {
+  if (!resetAtIso) {
+    return { isActive: false, remainingMs: 0, hms: '00:00:00', compact: '0m', unlockTimeLabel: '' };
+  }
+  const targetMs = new Date(resetAtIso).getTime();
+  if (!Number.isFinite(targetMs)) {
+    return { isActive: false, remainingMs: 0, hms: '00:00:00', compact: '0m', unlockTimeLabel: '' };
+  }
+  const remainingMs = Math.max(0, targetMs - nowMs);
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  const hms = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  const compact = hours > 0 ? `${hours}h ${String(minutes).padStart(2, '0')}m` : `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+
+  let unlockTimeLabel = '';
+  try {
+    unlockTimeLabel = new Date(targetMs).toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    unlockTimeLabel = resetAtIso;
+  }
+
+  return {
+    isActive: remainingMs > 0,
+    remainingMs,
+    hms,
+    compact,
+    unlockTimeLabel,
+  };
 }
 
 const POLICY_STORAGE_KEY = 'viaia_quota_policy_v1';
@@ -174,11 +224,42 @@ export function getUsageForAccount(accountKey: string): DailyUsageRecord {
   const today = getTodayDateKey();
   const map = readAllUsageMap();
   const existing = map[key];
-  if (!existing || existing.dateKey !== today) {
+  if (!existing) {
     return {
       dateKey: today,
       messagesUsed: 0,
       flightSearchesUsed: 0,
+      limitReachedAt: null,
+      resetAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  // Regra de 24h corridas: se há trava ativa, mantém até resetAt expirar (mesmo virando meia-noite!)
+  if (existing.resetAt) {
+    const resetMs = new Date(existing.resetAt).getTime();
+    if (Number.isFinite(resetMs) && Date.now() < resetMs) {
+      return existing;
+    }
+    // Passaram-se as 24h: libera automaticamente!
+    const unlocked: DailyUsageRecord = {
+      dateKey: today,
+      messagesUsed: 0,
+      flightSearchesUsed: 0,
+      limitReachedAt: null,
+      resetAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+    map[key] = unlocked;
+    writeAllUsageMap(map);
+    return unlocked;
+  }
+  if (existing.dateKey !== today) {
+    return {
+      dateKey: today,
+      messagesUsed: 0,
+      flightSearchesUsed: 0,
+      limitReachedAt: null,
+      resetAt: null,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -190,7 +271,9 @@ export function getAllTodayUsageMap(): Record<string, DailyUsageRecord> {
   const raw = readAllUsageMap();
   const filtered: Record<string, DailyUsageRecord> = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (v && v.dateKey === today) {
+    if (!v) continue;
+    const stillLocked = Boolean(v.resetAt && Date.now() < new Date(v.resetAt).getTime());
+    if (v.dateKey === today || stillLocked) {
       filtered[k] = v;
     }
   }
@@ -199,15 +282,29 @@ export function getAllTodayUsageMap(): Record<string, DailyUsageRecord> {
 
 export function incrementAccountUsage(
   accountKey: string,
-  kind: 'message' | 'flight'
+  kind: 'message' | 'flight',
+  plan: PlanId = 'free'
 ): DailyUsageRecord {
   const key = accountKey.trim().toLowerCase() || GUEST_USAGE_KEY;
   const current = getUsageForAccount(key);
+  const policy = loadQuotaPolicy();
+  const rule = policy.rules[plan] || policy.rules.free;
+  const nextMsgs = current.messagesUsed + (kind === 'message' ? 1 : 0);
+  const nextFlights = current.flightSearchesUsed + (kind === 'flight' ? 1 : 0);
+  const nowIso = new Date().toISOString();
+  const hitLimitNow =
+    (kind === 'message' && nextMsgs >= rule.dailyMessages) ||
+    (kind === 'flight' && nextFlights >= rule.dailyFlightSearches);
+
   const next: DailyUsageRecord = {
     ...current,
-    messagesUsed: current.messagesUsed + (kind === 'message' ? 1 : 0),
-    flightSearchesUsed: current.flightSearchesUsed + (kind === 'flight' ? 1 : 0),
-    updatedAt: new Date().toISOString(),
+    messagesUsed: nextMsgs,
+    flightSearchesUsed: nextFlights,
+    limitReachedAt: current.limitReachedAt || (hitLimitNow ? nowIso : null),
+    resetAt:
+      current.resetAt ||
+      (hitLimitNow ? new Date(Date.now() + COOLDOWN_24H_MS).toISOString() : null),
+    updatedAt: nowIso,
   };
   const map = readAllUsageMap();
   map[key] = next;
@@ -221,6 +318,8 @@ export function resetAccountUsage(accountKey: string): DailyUsageRecord {
     dateKey: getTodayDateKey(),
     messagesUsed: 0,
     flightSearchesUsed: 0,
+    limitReachedAt: null,
+    resetAt: null,
     updatedAt: new Date().toISOString(),
   };
   const map = readAllUsageMap();
@@ -233,11 +332,14 @@ export function simulateAccountAtLimit(accountKey: string, plan: PlanId): DailyU
   const key = accountKey.trim().toLowerCase() || GUEST_USAGE_KEY;
   const policy = loadQuotaPolicy();
   const rule = policy.rules[plan];
+  const nowIso = new Date().toISOString();
   const maxed: DailyUsageRecord = {
     dateKey: getTodayDateKey(),
     messagesUsed: rule.dailyMessages,
     flightSearchesUsed: rule.dailyFlightSearches,
-    updatedAt: new Date().toISOString(),
+    limitReachedAt: nowIso,
+    resetAt: new Date(Date.now() + COOLDOWN_24H_MS).toISOString(),
+    updatedAt: nowIso,
   };
   const map = readAllUsageMap();
   map[key] = maxed;
@@ -285,6 +387,11 @@ export function checkAccountQuota(params: {
   }
 
   const reached = used >= limit;
+  const effectiveResetAt =
+    usage.resetAt || (reached ? new Date(Date.now() + COOLDOWN_24H_MS).toISOString() : null);
+  const retryAfterSeconds = effectiveResetAt
+    ? Math.max(0, Math.ceil((new Date(effectiveResetAt).getTime() - Date.now()) / 1000))
+    : undefined;
 
   if (reached && params.plan === 'free' && policy.enforceFreeBlock) {
     return {
@@ -296,12 +403,14 @@ export function checkAccountQuota(params: {
       remaining: 0,
       isNearLimit: false,
       plan: 'free',
+      resetAt: effectiveResetAt,
+      retryAfterSeconds,
       headline:
         params.action === 'message'
-          ? `Limite diário do plano Grátis atingido (${used}/${limit} mensagens)`
-          : `Limite diário de buscas ao vivo do plano Grátis atingido (${used}/${limit})`,
+          ? 'Você atingiu seu limite gratuito — nova liberação em 24 horas'
+          : 'Limite gratuito de buscas ao vivo atingido — libera em 24 horas',
       detail:
-        'Para proteger nossas IAs e APIs gratuitas de voos, o plano Grátis renova a cota diariamente. Faça upgrade para o ViaIA Plus ou Pro e continue planejando agora.',
+        'Seu acesso gratuito neste dispositivo/IP renova automaticamente após 24 horas. Para continuar planejando agora sem esperar, assine o ViaIA Plus ou ViaIA Pro.',
     };
   }
 
@@ -315,11 +424,13 @@ export function checkAccountQuota(params: {
       remaining: 0,
       isNearLimit: false,
       plan: params.plan,
-      headline: `Cota diária do plano atingida (${used}/${limit})`,
+      resetAt: effectiveResetAt,
+      retryAfterSeconds,
+      headline: `Limite do plano ${params.plan.toUpperCase()} atingido — renova em 24 horas`,
       detail:
         params.plan === 'plus'
-          ? 'Você atingiu o limite diário do ViaIA Plus. Faça upgrade para o ViaIA Pro & Família ou aguarde a renovação amanhã.'
-          : 'Você atingiu a cota máxima diária de segurança do ViaIA Pro hoje. A cota renova automaticamente amanhã.',
+          ? 'Você usou toda a cota do ViaIA Plus neste ciclo de 24 horas. Faça upgrade para o ViaIA Pro & Família ou aguarde o contador zerar.'
+          : 'Você atingiu a cota máxima de segurança do ViaIA Pro neste ciclo de 24 horas. O acesso renova automaticamente quando o tempo terminar.',
     };
   }
 

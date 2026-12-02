@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Clock,
   Crown,
   Lock,
   MapPin,
@@ -56,6 +57,7 @@ import {
 import {
   checkAccountQuota,
   clearAllUsageRecords,
+  formatCountdownClock,
   GUEST_USAGE_KEY,
   incrementAccountUsage,
   loadQuotaPolicy,
@@ -605,6 +607,40 @@ export function App() {
   const messageQuota = serverQuota ? serverQuota.messageQuota : localMessageQuota;
   const flightQuota = serverQuota ? serverQuota.flightQuota : localFlightQuota;
 
+  const activeCooldownResetAt =
+    (!messageQuota.allowed && messageQuota.resetAt) ||
+    (!flightQuota.allowed && flightQuota.resetAt) ||
+    limitAlert?.resetAt ||
+    null;
+
+  const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
+
+  // Timer regressivo ao vivo (1s) estilo ChatGPT / Gemini — re-sincroniza automaticamente ao zerar 24h
+  useEffect(() => {
+    if (!activeCooldownResetAt) return;
+    const targetMs = new Date(activeCooldownResetAt).getTime();
+    if (!Number.isFinite(targetMs)) return;
+
+    const timerId = window.setInterval(() => {
+      const now = Date.now();
+      setCountdownNowMs(now);
+      if (now >= targetMs) {
+        window.clearInterval(timerId);
+        void syncServerQuota(false);
+        setLimitAlert(null);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [activeCooldownResetAt, syncServerQuota]);
+
+  const msgCountdown = formatCountdownClock(messageQuota.resetAt, countdownNowMs);
+  const flightCountdown = formatCountdownClock(flightQuota.resetAt, countdownNowMs);
+  const modalCountdown = formatCountdownClock(
+    limitAlert?.resetAt || activeCooldownResetAt,
+    countdownNowMs
+  );
+
   const handleSendMessage = async (customText?: string) => {
     if (isAiThinking || streamingReply) return;
 
@@ -641,7 +677,7 @@ export function App() {
       }
     }
 
-    incrementAccountUsage(currentAccountKey, 'message');
+    incrementAccountUsage(currentAccountKey, 'message', currentPlan);
     setUsageTick((t) => t + 1);
 
     if (!hasStartedAlert) {
@@ -871,7 +907,7 @@ export function App() {
 
         // 6. Hidratação progressiva em segundo plano (Voos + Estúdio em PARALELO, sem pular o scroll!)
         if (willHydrateLiveDetails) {
-          incrementAccountUsage(currentAccountKey, 'flight');
+          incrementAccountUsage(currentAccountKey, 'flight', currentPlan);
           setUsageTick((t) => t + 1);
 
           const safeDests =
@@ -1133,18 +1169,31 @@ export function App() {
             <div className="quota-blocked-copy">
               <Lock size={16} aria-hidden="true" />
               <div>
-                <strong>{messageQuota.headline}</strong>
-                <span>{messageQuota.detail}</span>
+                <strong>{messageQuota.headline || 'Você atingiu o limite gratuito'}</strong>
+                <span>
+                  {msgCountdown.isActive
+                    ? `Nova liberação gratuita neste dispositivo/IP em ${msgCountdown.unlockTimeLabel}. Assine um plano para desbloquear imediatamente ou aguarde o contador.`
+                    : messageQuota.detail}
+                </span>
               </div>
             </div>
             <div className="quota-blocked-actions">
+              {msgCountdown.isActive && (
+                <span
+                  className="quota-countdown-pill"
+                  aria-label={`Tempo restante para nova liberação gratuita: ${msgCountdown.hms}`}
+                >
+                  <Clock size={13} aria-hidden="true" />
+                  <span>{msgCountdown.hms}</span>
+                </span>
+              )}
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => navigateToView('plans')}
               >
                 <Crown size={14} aria-hidden="true" />
-                <span>Conhecer Planos ViaIA</span>
+                <span>Assinar agora · Liberar</span>
               </button>
               {!user && (
                 <button
@@ -1166,15 +1215,17 @@ export function App() {
               <span>
                 <Sparkles size={12} aria-hidden="true" />
                 {!flightQuota.allowed
-                  ? `Buscas de voos ao vivo esgotadas no Grátis (${flightQuota.used}/${flightQuota.limit})`
-                  : `Plano Grátis: ${messageQuota.remaining} de ${messageQuota.limit} mensagens restantes hoje`}
+                  ? `Buscas de voos ao vivo esgotadas no Grátis (${flightQuota.used}/${flightQuota.limit})${
+                      flightCountdown.isActive ? ` · libera em ${flightCountdown.hms}` : ' · libera em 24h'
+                    }`
+                  : `Plano Grátis: ${messageQuota.remaining} de ${messageQuota.limit} mensagens restantes neste ciclo de 24h`}
               </span>
               <button
                 type="button"
                 className="quota-upgrade-link"
                 onClick={() => navigateToView('plans')}
               >
-                Fazer upgrade
+                {!flightQuota.allowed ? 'Assinar e liberar agora' : 'Fazer upgrade'}
               </button>
             </div>
           )
@@ -1204,7 +1255,9 @@ export function App() {
               rows={1}
               placeholder={
                 isLocked
-                  ? 'Limite do plano Grátis atingido — escolha o ViaIA Plus ou Pro para continuar...'
+                  ? msgCountdown.isActive
+                    ? `Limite gratuito atingido — libera em ${msgCountdown.hms} ou assine ViaIA Plus/Pro...`
+                    : 'Limite gratuito atingido — assine o ViaIA Plus ou Pro para liberar agora...'
                   : isListening
                     ? 'Ouvindo sua voz em português...'
                     : placeholder
@@ -1795,6 +1848,20 @@ export function App() {
         >
           {limitAlert && (
             <div className="limit-modal-body">
+              {modalCountdown.isActive && limitAlert.reason !== 'account_blocked' && (
+                <div className="limit-countdown-card" role="timer" aria-live="off">
+                  <div className="limit-countdown-kicker">
+                    <Clock size={14} aria-hidden="true" />
+                    <span>Próxima liberação gratuita neste dispositivo/IP em</span>
+                  </div>
+                  <div className="limit-countdown-clock">{modalCountdown.hms}</div>
+                  <div className="limit-countdown-sub">
+                    Renova automaticamente em <strong>{modalCountdown.unlockTimeLabel}</strong> (regra
+                    de 24 horas) — ou desbloqueie agora assinando um plano.
+                  </div>
+                </div>
+              )}
+
               <p className="limit-modal-desc">{limitAlert.detail}</p>
 
               <div className="limit-compare-grid">
@@ -1804,7 +1871,8 @@ export function App() {
                     <span>R$ 19,90/mês</span>
                   </div>
                   <p>
-                    Até <strong>{quotaPolicy.rules.plus.dailyMessages} mensagens/dia</strong> e{' '}
+                    Desbloqueio imediato: até{' '}
+                    <strong>{quotaPolicy.rules.plus.dailyMessages} mensagens/dia</strong> e{' '}
                     <strong>{quotaPolicy.rules.plus.dailyFlightSearches} buscas ao vivo/dia</strong>{' '}
                     para até {quotaPolicy.rules.plus.maxPassengers} pessoas.
                   </p>
@@ -1816,7 +1884,8 @@ export function App() {
                     <span>R$ 39,90/mês</span>
                   </div>
                   <p>
-                    Até <strong>{quotaPolicy.rules.pro.dailyMessages} mensagens/dia</strong> e{' '}
+                    Sem espera: até{' '}
+                    <strong>{quotaPolicy.rules.pro.dailyMessages} mensagens/dia</strong> e{' '}
                     <strong>{quotaPolicy.rules.pro.dailyFlightSearches} buscas ao vivo/dia</strong>{' '}
                     para até {quotaPolicy.rules.pro.maxPassengers} viajantes.
                   </p>
@@ -1833,7 +1902,7 @@ export function App() {
                   }}
                 >
                   <Crown size={15} />
-                  <span>Ver Planos e Fazer Upgrade</span>
+                  <span>Assinar agora e continuar sem esperar</span>
                 </button>
                 {!user && (
                   <button
@@ -1844,7 +1913,16 @@ export function App() {
                       openAuthModal('signin');
                     }}
                   >
-                    Já tenho conta assinante · Entrar
+                    Já sou assinante · Entrar na minha conta
+                  </button>
+                )}
+                {modalCountdown.isActive && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost auth-submit-btn"
+                    onClick={() => setLimitAlert(null)}
+                  >
+                    Aguardar {modalCountdown.compact} para liberar grátis
                   </button>
                 )}
               </div>

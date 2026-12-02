@@ -47,6 +47,7 @@ import {
   type ViaIAUser,
 } from '../services/accountService';
 import {
+  formatCountdownClock,
   getAllTodayUsageMap,
   getUsageForAccount,
   GUEST_USAGE_KEY,
@@ -780,7 +781,14 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
                         ) : dev.isUnlimitedOverride ? (
                           <span className="admin-status-badge is-ok">VIP sem limite</span>
                         ) : isAtLimit ? (
-                          <span className="admin-status-badge is-limit">No limite Free</span>
+                          <div className="admin-limit-status-wrap">
+                            <span className="admin-status-badge is-limit">Trava 24h</span>
+                            {dev.resetAt && (
+                              <span className="admin-timer-sub">
+                                Libera em {formatCountdownClock(dev.resetAt).compact}
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="admin-status-badge is-ok">Ativo</span>
                         )}
