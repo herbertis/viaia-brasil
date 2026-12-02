@@ -21,6 +21,18 @@ import {
   searchBrazilianFlights,
 } from './services/flightAggregator.ts';
 import { buildDestinationCompleteBundle } from './services/destinationBundleService.ts';
+import {
+  consumeIpQuota,
+  extractClientRequestInfo,
+  getIpQuotaSnapshot,
+  listAllIpDevicesForAdmin,
+  runAdminIpAction,
+  saveGlobalQuotaPolicy,
+  verifyCorporateAdminRequest,
+  type AdminIpAction,
+} from './services/ipQuotaStore.ts';
+import type { PlanId } from '../src/services/accountService.ts';
+import type { QuotaPolicy } from '../src/services/quotaService.ts';
 
 interface StoredAlertRow {
   id: string;
@@ -315,6 +327,76 @@ export async function handleViaIAApiRequest(
       }
       saveStore(store);
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 10. Cota Global por IP (Visitantes Grátis & Usuários — Cloudflare KV)
+    if (req.method === 'POST' && url.pathname === '/api/quota/status') {
+      const body = await readJsonBody(req);
+      const client = extractClientRequestInfo(req);
+      const snapshot = await getIpQuotaSnapshot(
+        client,
+        {
+          plan: (body.plan as PlanId | undefined) || 'free',
+          email: typeof body.email === 'string' ? body.email : null,
+          name: typeof body.name === 'string' ? body.name : null,
+          isAccountBlocked: Boolean(body.isAccountBlocked),
+        },
+        body.recordVisit !== false
+      );
+      sendJson(res, 200, snapshot);
+      return true;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/quota/consume') {
+      const body = await readJsonBody(req);
+      const client = extractClientRequestInfo(req);
+      const action = body.action === 'flight' ? 'flight' : 'message';
+      const result = await consumeIpQuota(client, action, {
+        plan: (body.plan as PlanId | undefined) || 'free',
+        email: typeof body.email === 'string' ? body.email : null,
+        name: typeof body.name === 'string' ? body.name : null,
+        isAccountBlocked: Boolean(body.isAccountBlocked),
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // 11. Painel Administrativo Corporativo — Controle Remoto de Todos os Dispositivos/IPs
+    if (req.method === 'GET' && url.pathname === '/api/admin/ips') {
+      if (!verifyCorporateAdminRequest(req)) {
+        sendJson(res, 403, { error: 'Acesso administrativo corporativo não autorizado.' });
+        return true;
+      }
+      const client = extractClientRequestInfo(req);
+      const data = await listAllIpDevicesForAdmin(client.ip);
+      sendJson(res, 200, data);
+      return true;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/ips/action') {
+      if (!verifyCorporateAdminRequest(req)) {
+        sendJson(res, 403, { error: 'Acesso administrativo corporativo não autorizado.' });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      const action = String(body.action || '') as AdminIpAction;
+      const ip = String(body.ip || '');
+      const outcome = await runAdminIpAction(ip, action);
+      const client = extractClientRequestInfo(req);
+      const data = await listAllIpDevicesForAdmin(client.ip);
+      sendJson(res, outcome.ok ? 200 : 400, { ...outcome, ...data });
+      return true;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/policy') {
+      if (!verifyCorporateAdminRequest(req)) {
+        sendJson(res, 403, { error: 'Acesso administrativo corporativo não autorizado.' });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      const saved = await saveGlobalQuotaPolicy(body.policy as Partial<QuotaPolicy>);
+      sendJson(res, 200, { ok: true, policy: saved });
       return true;
     }
 

@@ -7301,3 +7301,69 @@ textarea.prompt-input {
     padding: 0.54rem 0.85rem;
   }
 }
+
+/* ============================================================================
+   PAINEL ADMIN — CONTROLE REMOTO DE DISPOSITIVOS POR IP (CLOUDFLARE KV)
+   ============================================================================ */
+
+.admin-ip-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.admin-ip-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.admin-ip-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.admin-ip-addr-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.admin-ip-code {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 0.14rem 0.48rem;
+  border-radius: 6px;
+}
+
+.admin-ip-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.admin-ip-meta-line span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.spin-icon {
+  animation: viaiaSpinIcon 0.9s linear infinite;
+}
+
+@keyframes viaiaSpinIcon {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

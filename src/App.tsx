@@ -33,9 +33,12 @@ import {
   processUserMessage,
 } from './services/aiAgent';
 import {
+  consumeServerQuota,
   fetchDestinationBundle,
+  fetchServerQuotaStatus,
   searchRealBrazilianFlights,
   sendChatToOrchestrator,
+  type ServerIpQuotaSnapshot,
 } from './services/apiClient';
 import {
   recordTelemetryEvent,
@@ -213,6 +216,7 @@ export function App() {
   const promptInputId = useId();
   const [user, setUser] = useState<ViaIAUser | null>(() => loadSavedUser());
   const [quotaPolicy, setQuotaPolicy] = useState<QuotaPolicy>(() => loadQuotaPolicy());
+  const [serverQuota, setServerQuota] = useState<ServerIpQuotaSnapshot | null>(null);
   const [usageTick, setUsageTick] = useState(0);
   const [limitAlert, setLimitAlert] = useState<QuotaCheckResult | null>(null);
   const [pendingPlan, setPendingPlan] = useState<{ planId: PlanId; cycle: BillingCycle } | null>(
@@ -533,7 +537,56 @@ export function App() {
   const isAccountBlocked = user?.status === 'blocked';
   void usageTick;
 
-  const messageQuota = checkAccountQuota({
+  const syncServerQuota = useCallback(
+    async (recordVisit = false) => {
+      const snap = await fetchServerQuotaStatus({
+        plan: currentPlan,
+        email: user?.email || null,
+        name: user?.name || null,
+        isAccountBlocked,
+        recordVisit,
+      });
+      if (snap) {
+        setServerQuota(snap);
+        setQuotaPolicy(snap.policy);
+      }
+      return snap;
+    },
+    [currentPlan, user?.email, user?.name, isAccountBlocked]
+  );
+
+  // Registra acesso do dispositivo por IP na nuvem (Cloudflare KV) e re-sincroniza ao voltar à aba
+  // para refletir instantaneamente qualquer liberação ou bloqueio feito remotamente no /painel.
+  useEffect(() => {
+    let cancelled = false;
+    fetchServerQuotaStatus({
+      plan: currentPlan,
+      email: user?.email || null,
+      name: user?.name || null,
+      isAccountBlocked,
+      recordVisit: true,
+    }).then((snap) => {
+      if (!cancelled && snap) {
+        setServerQuota(snap);
+        setQuotaPolicy(snap.policy);
+      }
+    });
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncServerQuota(false);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [currentPlan, user?.email, user?.name, isAccountBlocked, syncServerQuota]);
+
+  const localMessageQuota = checkAccountQuota({
     accountKey: currentAccountKey,
     plan: currentPlan,
     isBlocked: isAccountBlocked,
@@ -541,7 +594,7 @@ export function App() {
     policy: quotaPolicy,
   });
 
-  const flightQuota = checkAccountQuota({
+  const localFlightQuota = checkAccountQuota({
     accountKey: currentAccountKey,
     plan: currentPlan,
     isBlocked: isAccountBlocked,
@@ -549,22 +602,43 @@ export function App() {
     policy: quotaPolicy,
   });
 
+  const messageQuota = serverQuota ? serverQuota.messageQuota : localMessageQuota;
+  const flightQuota = serverQuota ? serverQuota.flightQuota : localFlightQuota;
+
   const handleSendMessage = async (customText?: string) => {
     if (isAiThinking || streamingReply) return;
 
     const textToSend = (customText ?? inputText).trim();
     if (!textToSend) return;
 
-    const msgCheck = checkAccountQuota({
-      accountKey: currentAccountKey,
-      plan: currentPlan,
-      isBlocked: isAccountBlocked,
+    // Verificação e consumo autoritativo por IP no servidor (Cloudflare KV) com fallback local
+    const serverConsume = await consumeServerQuota({
       action: 'message',
-      policy: quotaPolicy,
+      plan: currentPlan,
+      email: user?.email || null,
+      name: user?.name || null,
+      isAccountBlocked,
     });
-    if (!msgCheck.allowed) {
-      setLimitAlert(msgCheck);
-      return;
+
+    if (serverConsume) {
+      setServerQuota(serverConsume.snapshot);
+      setQuotaPolicy(serverConsume.snapshot.policy);
+      if (!serverConsume.allowed) {
+        setLimitAlert(serverConsume.check);
+        return;
+      }
+    } else {
+      const msgCheck = checkAccountQuota({
+        accountKey: currentAccountKey,
+        plan: currentPlan,
+        isBlocked: isAccountBlocked,
+        action: 'message',
+        policy: quotaPolicy,
+      });
+      if (!msgCheck.allowed) {
+        setLimitAlert(msgCheck);
+        return;
+      }
     }
 
     incrementAccountUsage(currentAccountKey, 'message');
@@ -757,13 +831,15 @@ export function App() {
 
         let willHydrateLiveDetails = false;
         if (shouldFetchFlights) {
-          const flightQuotaCheck = checkAccountQuota({
-            accountKey: currentAccountKey,
-            plan: currentPlan,
-            isBlocked: isAccountBlocked,
-            action: 'flight',
-            policy: quotaPolicy,
-          });
+          const flightQuotaCheck = serverQuota
+            ? serverQuota.flightQuota
+            : checkAccountQuota({
+                accountKey: currentAccountKey,
+                plan: currentPlan,
+                isBlocked: isAccountBlocked,
+                action: 'flight',
+                policy: quotaPolicy,
+              });
           if (!flightQuotaCheck.allowed) {
             setLimitAlert(flightQuotaCheck);
           } else {
@@ -819,6 +895,30 @@ export function App() {
 
           void (async () => {
             try {
+              // Consome e valida a cota de busca ao vivo no servidor por IP (Cloudflare KV)
+              const flightServerConsume = await consumeServerQuota({
+                action: 'flight',
+                plan: currentPlan,
+                email: user?.email || null,
+                name: user?.name || null,
+                isAccountBlocked,
+              });
+              if (flightServerConsume) {
+                setServerQuota(flightServerConsume.snapshot);
+                setQuotaPolicy(flightServerConsume.snapshot.policy);
+                if (!flightServerConsume.allowed) {
+                  setLimitAlert(flightServerConsume.check);
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === aiMsgId
+                        ? { ...m, isLoadingDetails: false, loadingDetailsLabel: undefined }
+                        : m
+                    )
+                  );
+                  return;
+                }
+              }
+
               const stayNights = criteriaForSearch.minDays || 5;
               const fallbackDates = computeDefaultTripWindow(stayNights);
               const defaultCheckIn = criteriaForSearch.departureDateIso || fallbackDates.checkIn;
@@ -1279,8 +1379,14 @@ export function App() {
               onBackHome={() => navigateToView('home')}
               onNavigatePlans={() => navigateToView('plans')}
               onSyncUser={(synced) => setUser(synced)}
-              onPolicyChanged={(nextPolicy) => setQuotaPolicy(nextPolicy)}
-              onUsageChanged={() => setUsageTick((t) => t + 1)}
+              onPolicyChanged={(nextPolicy) => {
+                setQuotaPolicy(nextPolicy);
+                void syncServerQuota(false);
+              }}
+              onUsageChanged={() => {
+                setUsageTick((t) => t + 1);
+                void syncServerQuota(false);
+              }}
             />
             {renderFooter()}
           </div>

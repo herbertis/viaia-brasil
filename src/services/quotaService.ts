@@ -1,4 +1,4 @@
-import type { PlanId } from './accountService';
+import type { PlanId } from './accountService.ts';
 
 export interface PlanLimitRule {
   dailyMessages: number;

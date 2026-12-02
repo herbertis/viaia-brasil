@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -8,20 +8,31 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  Globe,
   Lock,
   LogOut,
+  MapPin,
   MessageSquare,
+  MonitorSmartphone,
   Plane,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserPlus,
-  Users,
   Zap,
 } from 'lucide-react';
+import {
+  fetchAdminIpDevices,
+  runAdminIpActionApi,
+  saveAdminGlobalPolicyApi,
+  type AdminIpActionType,
+  type AdminIpListResponse,
+} from '../services/apiClient';
 import {
   adminCreateSubscriber,
   adminDeleteSubscriber,
@@ -116,6 +127,42 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
 
   const [toast, setToast] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Controle Remoto Global por IP (Cloudflare KV)
+  const [ipData, setIpData] = useState<AdminIpListResponse | null>(null);
+  const [loadingIps, setLoadingIps] = useState(false);
+  const [busyIpAction, setBusyIpAction] = useState<string | null>(null);
+  const [ipSearchQuery, setIpSearchQuery] = useState('');
+  const [ipFilter, setIpFilter] = useState<'all' | 'guest_free' | 'at_limit' | 'blocked' | 'vip'>(
+    'all'
+  );
+
+  const loadRemoteIpDevices = useCallback(async () => {
+    setLoadingIps(true);
+    try {
+      const data = await fetchAdminIpDevices();
+      if (data) {
+        setIpData(data);
+        setPolicy(data.policy);
+      }
+    } finally {
+      setLoadingIps(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!adminEmailSession) return;
+    let cancelled = false;
+    fetchAdminIpDevices().then((data) => {
+      if (!cancelled && data) {
+        setIpData(data);
+        setPolicy(data.policy);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [adminEmailSession]);
 
   const handleCorporateLogin = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -359,18 +406,82 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
     }));
   };
 
-  const handleSavePolicy = () => {
+  const handleRemoteIpAction = async (ip: string | undefined, action: AdminIpActionType) => {
+    const busyKey = `${ip || 'ALL'}:${action}`;
+    setBusyIpAction(busyKey);
+    try {
+      const res = await runAdminIpActionApi({ ip, action });
+      if (res) {
+        setIpData(res);
+        setPolicy(res.policy);
+        onUsageChanged();
+        notify(res.message || 'Ação remota aplicada com sucesso.');
+      } else {
+        notify('Não foi possível comunicar com o servidor de cotas agora.');
+      }
+    } finally {
+      setBusyIpAction(null);
+    }
+  };
+
+  const handleSavePolicy = async () => {
     const saved = saveQuotaPolicy(policy);
     setPolicy(saved);
     onPolicyChanged(saved);
-    notify('Regras de limites e proteção de APIs salvas com sucesso.');
+    const remoteSaved = await saveAdminGlobalPolicyApi(saved);
+    if (remoteSaved) {
+      setPolicy(remoteSaved);
+      onPolicyChanged(remoteSaved);
+      void loadRemoteIpDevices();
+      notify('Regras globais de limites salvas no Cloudflare KV para todos os dispositivos/IPs.');
+    } else {
+      notify('Regras de limites salvas localmente.');
+    }
   };
 
-  const handleResetPolicy = () => {
+  const handleResetPolicy = async () => {
     const restored = resetDefaultQuotaPolicy();
     setPolicy(restored);
     onPolicyChanged(restored);
-    notify('Limites padrão recomendados restaurados.');
+    await saveAdminGlobalPolicyApi(restored);
+    void loadRemoteIpDevices();
+    notify('Limites padrão restaurados globalmente.');
+  };
+
+  const filteredIpDevices = (ipData?.devices || []).filter((dev) => {
+    const rule = policy.rules[dev.plan] || policy.rules.free;
+    const isAtLimit =
+      !dev.isBlocked &&
+      !dev.isUnlimitedOverride &&
+      (dev.messagesUsed >= rule.dailyMessages || dev.flightSearchesUsed >= rule.dailyFlightSearches);
+
+    if (ipFilter === 'guest_free' && dev.userEmail) return false;
+    if (ipFilter === 'at_limit' && !isAtLimit) return false;
+    if (ipFilter === 'blocked' && !dev.isBlocked) return false;
+    if (ipFilter === 'vip' && !dev.isUnlimitedOverride) return false;
+
+    if (!ipSearchQuery.trim()) return true;
+    const q = ipSearchQuery.toLowerCase();
+    return (
+      dev.ip.toLowerCase().includes(q) ||
+      dev.deviceLabel.toLowerCase().includes(q) ||
+      dev.locationLabel.toLowerCase().includes(q) ||
+      (dev.userEmail || '').toLowerCase().includes(q) ||
+      (dev.userName || '').toLowerCase().includes(q)
+    );
+  });
+
+  const formatLastSeenPt = (iso: string): string => {
+    try {
+      return new Date(iso).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return iso;
+    }
   };
 
   const planCounts = {
@@ -427,16 +538,18 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
         </div>
       )}
 
-      {/* KPIs Executivos */}
+      {/* KPIs Executivos (Globais via Cloudflare KV + Contas Locais) */}
       <section className="admin-kpi-grid" aria-label="Resumo da operação">
         <article className="admin-kpi-card">
           <div className="admin-kpi-head">
-            <span>Contas cadastradas</span>
-            <Users size={16} />
+            <span>Dispositivos / IPs</span>
+            <Globe size={16} />
           </div>
-          <strong className="admin-kpi-value">{accounts.length}</strong>
+          <strong className="admin-kpi-value">{ipData ? ipData.stats.totalDevices : accounts.length}</strong>
           <span className="admin-kpi-sub">
-            {planCounts.free} Grátis · {planCounts.plus} Plus · {planCounts.pro} Pro
+            {ipData
+              ? `${ipData.stats.guestFreeDevices} Grátis sem login · ${ipData.stats.loggedDevices} logados`
+              : `${planCounts.free} Grátis · ${planCounts.plus} Plus · ${planCounts.pro} Pro`}
           </span>
         </article>
 
@@ -445,9 +558,11 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
             <span>Mensagens IA hoje</span>
             <MessageSquare size={16} />
           </div>
-          <strong className="admin-kpi-value">{totalMessagesToday}</strong>
+          <strong className="admin-kpi-value">
+            {ipData ? ipData.stats.totalMessagesToday : totalMessagesToday}
+          </strong>
           <span className="admin-kpi-sub">
-            Cota Grátis: {policy.rules.free.dailyMessages} msgs/dia
+            Cota Grátis: {policy.rules.free.dailyMessages} msgs/dia por IP
           </span>
         </article>
 
@@ -456,9 +571,11 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
             <span>Buscas ao vivo hoje</span>
             <Plane size={16} />
           </div>
-          <strong className="admin-kpi-value">{totalFlightsToday}</strong>
+          <strong className="admin-kpi-value">
+            {ipData ? ipData.stats.totalFlightsToday : totalFlightsToday}
+          </strong>
           <span className="admin-kpi-sub">
-            Proteção SerpApi / SearchApi ({policy.rules.free.dailyFlightSearches}/dia Free)
+            Proteção APIs ({policy.rules.free.dailyFlightSearches}/dia Free por IP)
           </span>
         </article>
 
@@ -467,11 +584,275 @@ export const AdminPanelPage: React.FC<AdminPanelPageProps> = ({
             <span>No limite / Bloqueados</span>
             <ShieldAlert size={16} />
           </div>
-          <strong className="admin-kpi-value">{blockedOrLimitedCount}</strong>
+          <strong className="admin-kpi-value">
+            {ipData
+              ? ipData.stats.atLimitCount + ipData.stats.blockedCount
+              : blockedOrLimitedCount}
+          </strong>
           <span className="admin-kpi-sub">
             Bloqueio automático Free: {policy.enforceFreeBlock ? 'Ativo' : 'Desativado'}
           </span>
         </article>
+      </section>
+
+      {/* SEÇÃO 0: CONTROLE REMOTO GLOBAL DE TODOS OS DISPOSITIVOS POR IP (CLOUDFLARE KV) */}
+      <section className="admin-panel-card" aria-label="Controle remoto de dispositivos por IP">
+        <div className="admin-section-head">
+          <div>
+            <div className="admin-ip-title-row">
+              <h2>Dispositivos &amp; Visitantes por IP (Controle Remoto)</h2>
+              <span className="drawer-plan-pill is-paid">
+                <Globe size={11} />
+                {ipData?.storageMode === 'cloudflare_kv' ? 'Cloudflare KV · Global' : 'Servidor Local'}
+              </span>
+            </div>
+            <p>
+              Acompanhe todos os celulares e computadores que acessaram a ViaIA (especialmente o
+              perfil <strong>Grátis sem login</strong>) e zere a cota, libere VIP ou bloqueie
+              qualquer IP remotamente — sem precisar abrir o painel naquele aparelho.
+            </p>
+          </div>
+          <div className="admin-ip-head-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void loadRemoteIpDevices()}
+              disabled={loadingIps}
+            >
+              <RefreshCw size={14} className={loadingIps ? 'spin-icon' : ''} />
+              <span>{loadingIps ? 'Atualizando...' : 'Atualizar'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleRemoteIpAction(undefined, 'reset_all')}
+              disabled={busyIpAction !== null || !ipData || ipData.devices.length === 0}
+            >
+              <RotateCcw size={14} />
+              <span>Zerar todos os IPs</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="admin-toolbar">
+          <div className="admin-search-wrap">
+            <Search size={15} />
+            <input
+              type="search"
+              className="admin-search-input"
+              aria-label="Buscar dispositivo por IP, cidade ou aparelho"
+              placeholder="Buscar por número de IP, cidade, iPhone, Android ou e-mail..."
+              value={ipSearchQuery}
+              onChange={(e) => setIpSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="admin-filter-pills" role="group" aria-label="Filtrar dispositivos por IP">
+            {(
+              [
+                ['all', 'Todos'],
+                ['guest_free', 'Grátis sem login'],
+                ['at_limit', 'No limite'],
+                ['blocked', 'Bloqueados'],
+                ['vip', 'VIP'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`admin-filter-pill ${ipFilter === key ? 'is-active' : ''}`}
+                onClick={() => setIpFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <caption className="visually-hidden">
+              Dispositivos e visitantes rastreados por endereço IP na ViaIA
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Endereço IP &amp; Dispositivo</th>
+                <th scope="col">Perfil</th>
+                <th scope="col">Consumo Hoje</th>
+                <th scope="col">Status</th>
+                <th scope="col">Controle Remoto</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadingIps && !ipData ? (
+                <tr>
+                  <td colSpan={5} className="admin-empty-row">
+                    Carregando dispositivos conectados na Cloudflare...
+                  </td>
+                </tr>
+              ) : filteredIpDevices.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="admin-empty-row">
+                    Nenhum dispositivo/IP encontrado para o filtro selecionado.
+                  </td>
+                </tr>
+              ) : (
+                filteredIpDevices.map((dev) => {
+                  const rule = policy.rules[dev.plan] || policy.rules.free;
+                  const msgRatio = Math.min(100, Math.round((dev.messagesUsed / rule.dailyMessages) * 100));
+                  const isAtLimit =
+                    !dev.isBlocked &&
+                    !dev.isUnlimitedOverride &&
+                    (dev.messagesUsed >= rule.dailyMessages ||
+                      dev.flightSearchesUsed >= rule.dailyFlightSearches);
+                  const isCurrentDevice = ipData?.currentIp === dev.ip;
+
+                  return (
+                    <tr
+                      key={dev.ip}
+                      className={dev.isBlocked ? 'is-blocked-row' : isCurrentDevice ? 'is-guest-row' : ''}
+                    >
+                      <td>
+                        <div className="admin-ip-cell">
+                          <div className="admin-ip-addr-row">
+                            <code className="admin-ip-code">{dev.ip}</code>
+                            {isCurrentDevice && (
+                              <span className="admin-current-tag">Este aparelho</span>
+                            )}
+                          </div>
+                          <div className="admin-ip-meta-line">
+                            <span>
+                              <MonitorSmartphone size={11} /> {dev.deviceLabel}
+                            </span>
+                            <span>
+                              <MapPin size={11} /> {dev.locationLabel}
+                            </span>
+                          </div>
+                          <div className="admin-user-email">
+                            Último acesso: {formatLastSeenPt(dev.lastSeenAt)} · {dev.totalVisits}{' '}
+                            {dev.totalVisits === 1 ? 'visita' : 'visitas'}
+                          </div>
+                        </div>
+                      </td>
+
+                      <td>
+                        {dev.userEmail ? (
+                          <div>
+                            <div className="admin-user-name">{dev.userName || dev.userEmail}</div>
+                            <div className="admin-user-email">{dev.userEmail}</div>
+                            <span className={`drawer-plan-pill ${dev.plan !== 'free' ? 'is-paid' : ''}`}>
+                              <Crown size={10} /> {PLAN_LABELS[dev.plan]}
+                            </span>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="drawer-plan-pill">Grátis (Visitante)</span>
+                            <div className="admin-user-email">Sem login · Controle por IP</div>
+                          </div>
+                        )}
+                      </td>
+
+                      <td>
+                        <div className="admin-usage-cell">
+                          <div className="admin-usage-nums">
+                            <span>
+                              {dev.messagesUsed}/{dev.isUnlimitedOverride ? '∞' : rule.dailyMessages}{' '}
+                              msgs
+                            </span>
+                            <span>·</span>
+                            <span>
+                              {dev.flightSearchesUsed}/
+                              {dev.isUnlimitedOverride ? '∞' : rule.dailyFlightSearches} voos
+                            </span>
+                          </div>
+                          <div className="admin-usage-bar" aria-hidden="true">
+                            <span
+                              className={`admin-usage-fill ${isAtLimit ? 'is-full' : ''}`}
+                              style={{ width: `${dev.isUnlimitedOverride ? 15 : msgRatio}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+
+                      <td>
+                        {dev.isBlocked ? (
+                          <span className="admin-status-badge is-blocked">Bloqueado</span>
+                        ) : dev.isUnlimitedOverride ? (
+                          <span className="admin-status-badge is-ok">VIP sem limite</span>
+                        ) : isAtLimit ? (
+                          <span className="admin-status-badge is-limit">No limite Free</span>
+                        ) : (
+                          <span className="admin-status-badge is-ok">Ativo</span>
+                        )}
+                      </td>
+
+                      <td>
+                        <div className="admin-row-actions">
+                          <button
+                            type="button"
+                            className="admin-action-btn"
+                            title="Zerar cota deste IP remotamente"
+                            disabled={busyIpAction !== null}
+                            onClick={() => void handleRemoteIpAction(dev.ip, 'reset')}
+                          >
+                            <RotateCcw size={13} />
+                            <span>Zerar</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-action-btn"
+                            title="Simular limite atingido neste IP"
+                            disabled={busyIpAction !== null}
+                            onClick={() => void handleRemoteIpAction(dev.ip, 'simulate_limit')}
+                          >
+                            <Zap size={13} />
+                            <span>Limite</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-action-btn"
+                            title={
+                              dev.isUnlimitedOverride
+                                ? 'Remover liberação VIP'
+                                : 'Liberar sem limite diário (VIP)'
+                            }
+                            disabled={busyIpAction !== null}
+                            onClick={() => void handleRemoteIpAction(dev.ip, 'toggle_vip')}
+                          >
+                            <Sparkles size={13} />
+                            <span>{dev.isUnlimitedOverride ? 'Tirar VIP' : 'VIP'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`admin-action-btn ${dev.isBlocked ? '' : 'is-warn'}`}
+                            title={dev.isBlocked ? 'Desbloquear IP' : 'Bloquear IP globalmente'}
+                            disabled={busyIpAction !== null}
+                            onClick={() =>
+                              void handleRemoteIpAction(dev.ip, dev.isBlocked ? 'unblock' : 'block')
+                            }
+                          >
+                            <Ban size={13} />
+                            <span>{dev.isBlocked ? 'Liberar' : 'Bloquear'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-action-btn is-danger"
+                            aria-label={`Remover IP ${dev.ip}`}
+                            title="Remover IP da lista"
+                            disabled={busyIpAction !== null}
+                            onClick={() => void handleRemoteIpAction(dev.ip, 'remove')}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {/* SEÇÃO 1: CONTROLE DE ASSINATURAS DOS CADASTRADOS */}

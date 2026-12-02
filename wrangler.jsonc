@@ -13,6 +13,12 @@
   "ai": {
     "binding": "AI"
   },
+  "kv_namespaces": [
+    {
+      "binding": "VIAIA_QUOTAS",
+      "id": "85a1196508ee461e9f898ec93ef24f8d"
+    }
+  ],
   "observability": {
     "enabled": true,
     "traces": {

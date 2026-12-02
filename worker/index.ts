@@ -13,9 +13,16 @@ interface CloudflareAiBinding {
   ): Promise<{ response?: string; choices?: Array<{ message?: { content?: string } }> }>;
 }
 
+interface CloudflareKvBinding {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   AI?: CloudflareAiBinding;
+  VIAIA_QUOTAS?: CloudflareKvBinding;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GROQ_API_KEY?: string;
@@ -31,6 +38,7 @@ const g = globalThis as unknown as {
     systemPrompt: string,
     userPrompt: string
   ) => Promise<{ text: string; model: string }>;
+  __VIAIA_KV__?: CloudflareKvBinding;
 };
 
 function syncEnv(env: Env): void {
@@ -52,6 +60,10 @@ function syncEnv(env: Env): void {
         process.env[k] = val;
       }
     }
+  }
+
+  if (env.VIAIA_QUOTAS) {
+    g.__VIAIA_KV__ = env.VIAIA_QUOTAS;
   }
 
   if (env.AI) {
@@ -92,6 +104,22 @@ export default {
       request.headers.forEach((value, key) => {
         headersRecord[key.toLowerCase()] = value;
       });
+
+      const cfInfo = (
+        request as unknown as {
+          cf?: { city?: string; regionCode?: string; region?: string; country?: string };
+        }
+      ).cf;
+      const clientIp =
+        request.headers.get('cf-connecting-ip') ||
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+        '127.0.0.1';
+      headersRecord['x-viaia-client-ip'] = clientIp;
+      if (cfInfo?.city) headersRecord['x-viaia-client-city'] = String(cfInfo.city);
+      if (cfInfo?.regionCode || cfInfo?.region) {
+        headersRecord['x-viaia-client-region'] = String(cfInfo.regionCode || cfInfo.region);
+      }
+      if (cfInfo?.country) headersRecord['x-viaia-client-country'] = String(cfInfo.country);
 
       const fakeReq = Object.assign(new EventEmitter(), {
         method: request.method,
