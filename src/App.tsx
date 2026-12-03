@@ -31,6 +31,7 @@ import {
   createInitialCriteria,
   detectInternationalTravelIntent,
   detectSimpleGreeting,
+  detectThreeSuggestionsFastPath,
   isSameMetro,
   processUserMessage,
 } from './services/aiAgent';
@@ -825,9 +826,13 @@ export function App() {
     setIsAiThinking(true);
     setThinkingStage('Pensando na melhor rota');
 
-    // 1. Trava imediata no cliente para rotas internacionais e via rápida instantânea para saudações ("Olá", "Oi", "Bom dia")
+    // 1. Trava imediata no cliente para rotas internacionais, saudações e pedidos abertos de "3 exemplos no Brasil"
     const intlLocalCheck = detectInternationalTravelIntent(textToSend);
     const greetingCheck = detectSimpleGreeting(textToSend);
+    const threeFastCheck =
+      !intlLocalCheck.isInternational && !greetingCheck.isGreeting
+        ? detectThreeSuggestionsFastPath(textToSend, shownDestCodesRef.current)
+        : { matched: false, assistantReply: '', quickReplies: [] as string[] };
 
     let agentResult;
     if (intlLocalCheck.isInternational) {
@@ -864,6 +869,22 @@ export function App() {
           providerLabel: 'ViaIA Instant',
           model: 'fast-greeting-v1',
           latencyMs: 5,
+          isRealAI: true,
+        },
+      };
+    } else if (threeFastCheck.matched) {
+      agentResult = {
+        updatedCriteria: criteria,
+        newlyExtracted: [],
+        scopeWarnings: [],
+        assistantReply: threeFastCheck.assistantReply,
+        quickReplies: threeFastCheck.quickReplies,
+        isReadyForSummary: false,
+        aiMeta: {
+          provider: 'local_nlu' as const,
+          providerLabel: 'ViaIA Curadoria Instantânea',
+          model: 'fast-showcase-br-v1',
+          latencyMs: 6,
           isRealAI: true,
         },
       };
@@ -940,31 +961,9 @@ export function App() {
       effectiveQuickReplies = [];
     }
 
-    // 4. Mapa de rota imediato e estritamente fiel à origem → destino do usuário (zero troca de cidades!)
-    let initialRoutePreview: { originCode: string; destinationCodes: string[] } | undefined;
-    if (
-      !isInternationalBlocked &&
-      !greetingCheck.isGreeting &&
-      nextCriteria.origin &&
-      (nextCriteria.destinations === 'ALL' ||
-        (Array.isArray(nextCriteria.destinations) && nextCriteria.destinations.length > 0))
-    ) {
-      const rawDestList =
-        nextCriteria.destinations === 'ALL'
-          ? ['MCZ', 'GIG', 'POA'].filter((c) => !isSameMetro(c, nextCriteria.origin))
-          : nextCriteria.destinations.filter((c) => !isSameMetro(c, nextCriteria.origin));
-
-      if (rawDestList.length > 0) {
-        const routeKey = `${nextCriteria.origin}:${rawDestList.join(',')}`;
-        if (routeKey !== lastShownRouteKeyRef.current) {
-          lastShownRouteKeyRef.current = routeKey;
-          initialRoutePreview = {
-            originCode: nextCriteria.origin,
-            destinationCodes: rawDestList,
-          };
-        }
-      }
-    }
+    // 4. Carregamento sincronizado: NÃO exibimos mapa vazio antes da confirmação ou antes dos voos/lugares carregarem!
+    // Passagens, Mapa (Rota + Lugares/Restaurantes) e Roteiro Completo entram juntos e alinhados quando a busca finaliza.
+    const initialRoutePreview: { originCode: string; destinationCodes: string[] } | undefined = undefined;
 
     // 5. Exibe a resposta da IA IMEDIATAMENTE com streaming ágil e confortável (estilo ChatGPT/Gemini)
     setIsAiThinking(false);
@@ -1153,13 +1152,11 @@ export function App() {
                       : []
               ).filter((c) => !isSameMetro(c, originCode));
 
-              let hydratedRoutePreview = initialRoutePreview;
-              if (!hydratedRoutePreview && routeDests.length > 0) {
+              let hydratedRoutePreview: { originCode: string; destinationCodes: string[] } | undefined;
+              if (routeDests.length > 0) {
                 const routeKey = `${originCode}:${routeDests.join(',')}`;
-                if (routeKey !== lastShownRouteKeyRef.current) {
-                  lastShownRouteKeyRef.current = routeKey;
-                  hydratedRoutePreview = { originCode, destinationCodes: routeDests };
-                }
+                lastShownRouteKeyRef.current = routeKey;
+                hydratedRoutePreview = { originCode, destinationCodes: routeDests };
               }
 
               setMessages((prev) =>
@@ -1167,7 +1164,7 @@ export function App() {
                   m.id === aiMsgId
                     ? {
                         ...m,
-                        routePreview: m.routePreview || hydratedRoutePreview,
+                        routePreview: hydratedRoutePreview,
                         inlineFlights: foundFlights,
                         liveSearchSummary,
                         destinationBundle: finalBundle,
@@ -1809,57 +1806,89 @@ export function App() {
                       </div>
                     )}
 
-                    {/* Progresso inline não-bloqueante enquanto voos e roteiro completo carregam em paralelo */}
+                    {/* Carregamento sincronizado e unificado: evita mapa, voos e restaurantes aparecerem desalinhados */}
                     {msg.isLoadingDetails && (
-                      <div className="inline-hydrating-pill" role="status" aria-live="polite">
-                        <span className="inline-hydrating-dot" aria-hidden="true" />
-                        <span>
-                          {msg.loadingDetailsLabel ||
-                            'Buscando voos ao vivo em BRL, hotéis e roteiro completo...'}
-                        </span>
+                      <div className="trip-loading-card" role="status" aria-live="polite">
+                        <div className="trip-loading-head">
+                          <span className="inline-hydrating-dot" aria-hidden="true" />
+                          <span>
+                            {msg.loadingDetailsLabel ||
+                              'Montando passagens ao vivo em R$, mapa da rota, lugares e roteiro...'}
+                          </span>
+                        </div>
+                        <div className="trip-loading-steps">
+                          <span className="trip-loading-chip">✈️ Passagens em R$</span>
+                          <span className="trip-loading-chip">🗺️ Rota &amp; Restaurantes</span>
+                          <span className="trip-loading-chip">📋 Hotéis &amp; Roteiro</span>
+                        </div>
+                        <div className="trip-skeleton-bars" aria-hidden="true">
+                          <div className="trip-skeleton-bar is-wide" />
+                          <div className="trip-skeleton-bar is-med" />
+                        </div>
                       </div>
                     )}
 
-                    {/* 2. Bento Visual: Mapa de Rota Ao Vivo + Gráfico de Economia */}
-                    {(hasMap || hasFlights) && (
-                      <div className={`insights-bento ${hasMap && hasFlights ? 'is-two-col' : ''}`}>
+                    {/* Entrega sincronizada e organizada: 1. Passagens -> 2. Mapa (Voo & Lugares) -> 3. Roteiro Completo */}
+                    {!msg.isLoadingDetails && (hasFlights || Boolean(msg.liveSearchSummary) || hasMap || Boolean(msg.destinationBundle)) && (
+                      <div className="trip-results-stack">
+                        {/* Bloco 1: Passagens Aéreas ao Vivo + Comparativo */}
+                        {(hasFlights || Boolean(msg.liveSearchSummary)) && (
+                          <section className="trip-result-section" aria-label="Passagens aéreas em tempo real">
+                            <div className="trip-section-label">
+                              <span className="trip-section-step">1</span>
+                              <span>Passagens Aéreas</span>
+                            </div>
+
+                            {hasFlights && msg.inlineFlights ? (
+                              <>
+                                <InlineFlightList
+                                  flights={msg.inlineFlights}
+                                  onSelectFlight={handleSelectOpportunity}
+                                />
+                                <PriceBenefitChart
+                                  flights={msg.inlineFlights}
+                                  onSelectFlight={handleSelectOpportunity}
+                                />
+                              </>
+                            ) : msg.liveSearchSummary ? (
+                              <LiveFlightSearchCard summary={msg.liveSearchSummary} />
+                            ) : null}
+                          </section>
+                        )}
+
+                        {/* Bloco 2: Mapa Interativo Unificado (Rota Aérea <-> Turismo & Restaurantes já carregados) */}
                         {msg.routePreview && (
-                          <LiveRouteMap
-                            originCode={msg.routePreview.originCode}
-                            destinationCodes={msg.routePreview.destinationCodes}
-                            activeDestinationCode={activeMapDestByMsg[msg.id]}
-                            destinationBundle={msg.destinationBundle}
-                            onSelectDestination={(code) =>
-                              setActiveMapDestByMsg((prev) => ({ ...prev, [msg.id]: code }))
-                            }
-                          />
+                          <section className="trip-result-section" aria-label="Mapa da rota e lugares no destino">
+                            <div className="trip-section-label">
+                              <span className="trip-section-step">2</span>
+                              <span>Mapa · Rota do Voo &amp; Lugares no Destino</span>
+                            </div>
+                            <LiveRouteMap
+                              originCode={msg.routePreview.originCode}
+                              destinationCodes={msg.routePreview.destinationCodes}
+                              activeDestinationCode={activeMapDestByMsg[msg.id]}
+                              destinationBundle={msg.destinationBundle}
+                              onSelectDestination={(code) =>
+                                setActiveMapDestByMsg((prev) => ({ ...prev, [msg.id]: code }))
+                              }
+                            />
+                          </section>
                         )}
 
-                        {hasFlights && msg.inlineFlights && (
-                          <PriceBenefitChart
-                            flights={msg.inlineFlights}
-                            onSelectFlight={handleSelectOpportunity}
-                          />
+                        {/* Bloco 3: Roteiro Completo da Viagem (Hotéis, Assentos, Dia a Dia, Gastronomia, Passeios e Clima) */}
+                        {msg.destinationBundle && (
+                          <section className="trip-result-section" aria-label="Roteiro completo da viagem">
+                            <div className="trip-section-label">
+                              <span className="trip-section-step">3</span>
+                              <span>Roteiro Completo · Hotéis, Restaurantes &amp; Passeios</span>
+                            </div>
+                            <DestinationExperienceCard
+                              bundle={msg.destinationBundle}
+                              airlineCode={msg.inlineFlights?.[0]?.airlineCode}
+                            />
+                          </section>
                         )}
                       </div>
-                    )}
-
-                    {/* 3. Bilhetes Aéreos Reais Ao Vivo OU Busca Direta em Tempo Real (ZERO fakes, ZERO pedido de API) */}
-                    {hasFlights && msg.inlineFlights ? (
-                      <InlineFlightList
-                        flights={msg.inlineFlights}
-                        onSelectFlight={handleSelectOpportunity}
-                      />
-                    ) : msg.liveSearchSummary ? (
-                      <LiveFlightSearchCard summary={msg.liveSearchSummary} />
-                    ) : null}
-
-                    {/* 4. Roteiro Completo da Viagem: Voo + Hotel, Assentos, Gastos, Restaurantes/Bares, Passeios, Clima e Segurança */}
-                    {msg.destinationBundle && (
-                      <DestinationExperienceCard
-                        bundle={msg.destinationBundle}
-                        airlineCode={msg.inlineFlights?.[0]?.airlineCode}
-                      />
                     )}
 
                     {/* Opções clicáveis de decisão antes de gerar resultados automáticos */}

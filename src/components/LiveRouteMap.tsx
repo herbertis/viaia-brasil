@@ -204,10 +204,20 @@ export const LiveRouteMap: React.FC<LiveRouteMapProps> = ({
     overlayGroupRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
 
-    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 220);
+    const resizeTimer = window.setTimeout(() => map.invalidateSize({ animate: false }), 180);
+
+    // Garante que os tiles e pins do Leaflet nunca fiquem desalinhados ou cinzas ao redimensionar
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
 
     return () => {
       window.clearTimeout(resizeTimer);
+      resizeObserver?.disconnect();
       map.remove();
       mapInstanceRef.current = null;
       tileLayersRef.current = [];
@@ -464,7 +474,7 @@ export const LiveRouteMap: React.FC<LiveRouteMapProps> = ({
         <div>
           <div className="route-map-kicker">
             <span className="live-pulse-dot" aria-hidden="true" />
-            {viewMode === 'route' ? 'Mapa real · Rota aérea ao vivo' : `Mapa local · ${primaryDest.city}`}
+            {viewMode === 'route' ? 'Mapa · Rota Aérea' : `Mapa · Turismo & Restaurantes em ${primaryDest.city}`}
           </div>
           <div className="route-map-title">
             {viewMode === 'route' ? (
@@ -499,18 +509,22 @@ export const LiveRouteMap: React.FC<LiveRouteMapProps> = ({
         <div className="style-switcher" role="tablist" aria-label="Modo do mapa">
           <button
             type="button"
+            role="tab"
+            aria-selected={viewMode === 'route'}
             className={`style-pill ${viewMode === 'route' ? 'is-active' : ''}`}
             onClick={() => setViewMode('route')}
           >
-            <Plane size={12} /> Rota Brasil
+            <Plane size={12} /> Rota do Voo
           </button>
           {hasExplorePins && (
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'explore'}
               className={`style-pill ${viewMode === 'explore' ? 'is-active' : ''}`}
               onClick={() => setViewMode('explore')}
             >
-              <MapPin size={12} /> Explorar {primaryDest.city} ({destinationBundle?.mapPins.length})
+              <MapPin size={12} /> Lugares &amp; Restaurantes ({destinationBundle?.mapPins.length})
             </button>
           )}
         </div>

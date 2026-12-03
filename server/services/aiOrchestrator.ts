@@ -11,6 +11,7 @@ import {
   detectMentionedAirports,
   detectNextQuestionTopic,
   detectSimpleGreeting,
+  detectThreeSuggestionsFastPath,
   isCriteriaCompleteForSummary,
   isSameMetro,
   processUserMessage,
@@ -166,7 +167,7 @@ async function callOpenAICompatible(params: {
   expectJson?: boolean;
 }): Promise<{ text: string; model: string }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7500);
+  const timeout = setTimeout(() => controller.abort(), 6500);
   try {
     const resp = await fetch(params.endpoint, {
       method: 'POST',
@@ -179,7 +180,7 @@ async function callOpenAICompatible(params: {
       body: JSON.stringify({
         model: params.model,
         temperature: 0.25,
-        max_tokens: 700,
+        max_tokens: 1150,
         ...(params.expectJson ? { response_format: { type: 'json_object' } } : {}),
         messages: [
           { role: 'system', content: params.systemPrompt },
@@ -605,6 +606,26 @@ export async function runAIChatTurn(input: OrchestratorChatInput): Promise<Orche
         provider: 'local_nlu',
         providerLabel: 'ViaIA Instant',
         model: 'fast-greeting-v1',
+        latencyMs: Math.max(5, Date.now() - t0),
+        isRealAI: true,
+      },
+    };
+  }
+
+  // VIA RÁPIDA INSTANTÂNEA (< 20ms) para pedidos abertos de "3 exemplos/lugares de viagem no Brasil"
+  const threeFast = detectThreeSuggestionsFastPath(input.message);
+  if (threeFast.matched) {
+    return {
+      updatedCriteria: input.currentCriteria,
+      newlyExtracted: [],
+      scopeWarnings: [],
+      assistantReply: threeFast.assistantReply,
+      quickReplies: threeFast.quickReplies,
+      isReadyForSummary: false,
+      aiMeta: {
+        provider: 'local_nlu',
+        providerLabel: 'ViaIA Curadoria Instantânea',
+        model: 'fast-showcase-br-v1',
         latencyMs: Math.max(5, Date.now() - t0),
         isRealAI: true,
       },

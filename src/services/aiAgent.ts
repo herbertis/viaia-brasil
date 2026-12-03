@@ -138,6 +138,70 @@ export function detectSimpleGreeting(rawMessage: string): {
   return { isGreeting: true, salutation: 'ola' };
 }
 
+/**
+ * Via rápida instantânea (< 15ms) para pedidos diretos de "3 exemplos / 3 lugares de viagem no Brasil"
+ * sem filtros temáticos complexos — evita espera desnecessária de LLM e exibe as 2 fotos de cada destino na hora.
+ */
+export function detectThreeSuggestionsFastPath(
+  rawMessage: string,
+  alreadyShownCodes?: Set<string>
+): {
+  matched: boolean;
+  assistantReply: string;
+  quickReplies: string[];
+} {
+  const clean = normalizePt(rawMessage)
+    .replace(/[!?.,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const asksThree =
+    /\b(3|tres)\s+(exemplos?|lugares?|destinos?|opcoes?|viagens?|sugestoes?|cidades?)\b/.test(clean) ||
+    /\b(sugira|sugerir|me de|dar|mostre|mostrar|indique|indica)\s+(3|tres)\b/.test(clean);
+
+  if (!asksThree) {
+    return { matched: false, assistantReply: '', quickReplies: [] };
+  }
+
+  // Se o usuário pediu um recorte específico (tema, orçamento, data comemorativa, cidade), deixa o LLM personalizar
+  const hasCustomFilter =
+    /\b(crianca|criancas|bebe|idoso|pet|cachorro|lua de mel|romantico|inverno|neve|frio|reveillon|ano novo|natal|carnaval|pascoa|junho|julho|agosto|setembro|outubro|novembro|dezembro|janeiro|fevereiro|marco|abril|maio|barato|economico|luxo|ecoturismo|trilha|cachoeira|chapada|pantanal|amazonia|nordeste|sul|sudeste|norte|centro oeste|bate e volta|fim de semana|r\$|\d{3,5})\b/.test(
+      clean
+    );
+
+  if (hasCustomFilter) {
+    return { matched: false, assistantReply: '', quickReplies: [] };
+  }
+
+  const firstSetAlreadyShown =
+    Boolean(alreadyShownCodes?.has('MCZ')) &&
+    Boolean(alreadyShownCodes?.has('POA')) &&
+    Boolean(alreadyShownCodes?.has('GIG'));
+
+  if (firstSetAlreadyShown) {
+    return {
+      matched: true,
+      assistantReply: `Separei mais **3 destinos incríveis pelo Brasil**, com estilos bem diferentes para você escolher:\n\n**1. Florianópolis (FLN)** — Ilha com mais de 40 praias, águas cristalinas na Ilha do Campeche, ostras frescas e trilhas incríveis. Ideal para **5 dias**.\n\n**2. Salvador (SSA)** — Cultura vibrante, Pelourinho histórico, pôr do sol no Farol da Barra e gastronomia baiana única. Ideal para **4 a 5 dias**.\n\n**3. Recife & Porto de Galinhas (REC)** — Piscinas naturais de corais, Recife Antigo, Olinda e culinária pernambucana. Ideal para **5 dias**.\n\nQual dos 3 combina mais com sua próxima viagem? Toque em uma opção abaixo ou me diga sua cidade de saída para eu montar tudo:`,
+      quickReplies: [
+        'Escolher Florianópolis (FLN)',
+        'Escolher Salvador (SSA)',
+        'Escolher Recife (REC)',
+      ],
+    };
+  }
+
+  return {
+    matched: true,
+    assistantReply: `Separei **3 experiências marcantes pelo Brasil** com perfis bem diferentes para inspirar sua viagem:\n\n**1. Maceió (MCZ)** — Mar azul-turquesa estilo Caribe brasileiro, piscinas naturais de Pajuçara e excelente custo-benefício. Ideal para **5 dias**.\n\n**2. Gramado / Serra Gaúcha (POA)** — Clima acolhedor de serra, arquitetura europeia, Lago Negro, fondues e chocolates artesanais. Ideal para **4 dias**.\n\n**3. Rio de Janeiro (GIG)** — Pôr do sol no Arpoador, Cristo Redentor, Pão de Açúcar, praias icônicas e alta gastronomia. Ideal para **4 a 5 dias**.\n\nQual desses 3 destinos combina mais com você? Escolha abaixo (ou me conte de qual cidade vai sair):`,
+    quickReplies: [
+      'Escolher Maceió (MCZ)',
+      'Escolher Gramado (POA)',
+      'Escolher Rio de Janeiro (GIG)',
+      'Me dê outros 3 exemplos no Brasil',
+    ],
+  };
+}
+
 function matchFirstAirportInChunk(chunk: string): string | null {
   const clean = chunk.trim();
   if (!clean) return null;

@@ -416,7 +416,7 @@ async function fetchSerpApiGoogleFlights(params: {
   url.searchParams.set('api_key', params.apiKey);
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14000);
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const resp = await fetch(url.toString(), { signal: controller.signal });
     if (!resp.ok) return [];
@@ -461,7 +461,7 @@ async function fetchSearchApiGoogleFlights(params: {
   url.searchParams.set('api_key', params.apiKey);
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14000);
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const resp = await fetch(url.toString(), { signal: controller.signal });
     if (!resp.ok) return [];
@@ -521,7 +521,7 @@ async function fetchTravelpayoutsAviasales(params: {
   url.searchParams.set('limit', '6');
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 11000);
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const resp = await fetch(url.toString(), {
       signal: controller.signal,
@@ -869,10 +869,6 @@ export async function searchBrazilianFlights(
     const attempts = [
       {
         targetUrl: url,
-        cookie: 'SOCS=CAISHAgBEhJnd3NfMjAyNDAxMDEtMF9SQzEaAnB0IAEaBgiA_LyaBg',
-      },
-      {
-        targetUrl: url.replace('https://www.google.com/', 'https://www.google.com.br/'),
         cookie:
           'SOCS=CAESHAgBEhJnd3NfMjAyNDAxMDEtMF9SQzEaAnB0IAEaBgiA_LyaBg; CONSENT=YES+cb.20240101-01-p0.pt-BR+FX+111',
       },
@@ -880,7 +876,7 @@ export async function searchBrazilianFlights(
 
     for (const attempt of attempts) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7500);
+      const timeout = setTimeout(() => controller.abort(), 3500);
       try {
         const resp = await fetch(attempt.targetUrl, {
           redirect: 'follow',
@@ -1408,8 +1404,45 @@ Retorne APENAS um array JSON válido (sem markdown):
   }
 
   if (liveTasks.length > 0) {
-    const batches = await Promise.all(liveTasks);
-    liveCandidates = batches.flat();
+    // Coleta rápida em paralelo: assim que o 1º provedor retornar tarifas reais,
+    // aguarda no máximo 900ms para pares rápidos somarem ofertas e responde imediatamente
+    // (evita ficar preso 10–14s esperando um provedor lento/bloqueado).
+    liveCandidates = await new Promise<FlightOpportunity[]>((resolve) => {
+      const collected: FlightOpportunity[] = [];
+      let settled = 0;
+      let done = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      const hardTimer = setTimeout(() => finish(), 5500);
+
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(hardTimer);
+        if (graceTimer) clearTimeout(graceTimer);
+        resolve(collected);
+      };
+
+      for (const task of liveTasks) {
+        task
+          .then((items) => {
+            if (Array.isArray(items) && items.length > 0) {
+              collected.push(...items);
+              if (!graceTimer && !done) {
+                graceTimer = setTimeout(() => finish(), 900);
+              }
+            }
+          })
+          .catch(() => {
+            // ignore individual provider error
+          })
+          .finally(() => {
+            settled += 1;
+            if (settled >= liveTasks.length) {
+              finish();
+            }
+          });
+      }
+    });
   }
 
   // Fallback Cloud Oficial (Gemini + Google Search Grounding ao vivo):

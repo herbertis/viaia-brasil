@@ -67,7 +67,7 @@ export async function fetchLiveBrazilWeather(destinationCode: string): Promise<D
     `&timezone=auto&forecast_days=5`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 2400);
 
   try {
     const resp = await fetch(url, { signal: controller.signal });
@@ -313,10 +313,10 @@ async function fetchOpenStreetMapLiveVenues(params: {
     lon: params.fallbackLon,
   };
 
-  const query = `[out:json][timeout:4];(node["amenity"="restaurant"]["name"](around:2800,${center.lat},${center.lon});node["amenity"~"bar|pub"]["name"](around:2800,${center.lat},${center.lon});node["shop"~"mall|craft|gift|clothes|department_store"]["name"](around:2800,${center.lat},${center.lon});node["tourism"~"attraction|viewpoint|museum"]["name"](around:3500,${center.lat},${center.lon});node["tourism"~"hotel|hostel|guest_house"]["name"](around:3000,${center.lat},${center.lon}););out 32;`;
+  const query = `[out:json][timeout:2];(node["amenity"="restaurant"]["name"](around:2800,${center.lat},${center.lon});node["amenity"~"bar|pub"]["name"](around:2800,${center.lat},${center.lon});node["shop"~"mall|craft|gift|clothes|department_store"]["name"](around:2800,${center.lat},${center.lon});node["tourism"~"attraction|viewpoint|museum"]["name"](around:3500,${center.lat},${center.lon});node["tourism"~"hotel|hostel|guest_house"]["name"](around:3000,${center.lat},${center.lon}););out 32;`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4200);
+  const timeout = setTimeout(() => controller.abort(), 2200);
 
   try {
     const resp = await fetch('https://overpass-api.de/api/interpreter', {
@@ -461,7 +461,7 @@ async function fetchLiveCityPhotos(city: string, state: string): Promise<Destina
   const [summaryResp, commonsResp] = await Promise.all([
     fetch(`https://pt.wikipedia.org/api/rest_v1/page/summary/${wikiSlug}`, {
       headers,
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(2200),
     })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
@@ -469,7 +469,7 @@ async function fetchLiveCityPhotos(city: string, state: string): Promise<Destina
       `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
         `${city} ${state} Brasil`
       )}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=900&format=json`,
-      { headers, signal: AbortSignal.timeout(4500) }
+      { headers, signal: AbortSignal.timeout(2200) }
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
@@ -576,7 +576,7 @@ async function fetchPhotonLiveVenues(params: {
         `https://photon.komoot.io/api/?q=${encodeURIComponent(item.q)}&lat=${center.lat}&lon=${center.lon}&limit=${item.limit}`,
         {
           headers: { 'User-Agent': 'ViaIA-Brasil/1.0' },
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(2200),
         }
       )
         .then((r) => (r.ok ? r.json() : null))
@@ -684,7 +684,7 @@ async function fetchGoogleHotelsDirectLive(params: {
   )}&hl=pt-BR&gl=br&curr=BRL&checkin=${params.checkInIso}&checkout=${params.checkOutIso}`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7500);
+  const timeout = setTimeout(() => controller.abort(), 3000);
 
   try {
     const resp = await fetch(url, {
@@ -927,7 +927,7 @@ async function fetchSerpApiGoogleHotels(params: {
   url.searchParams.set('api_key', params.apiKey);
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 3600);
 
   try {
     const resp = await fetch(url.toString(), { signal: controller.signal });
@@ -1376,8 +1376,10 @@ export async function buildDestinationCompleteBundle(params: {
   const dealsLinks = buildDestinationDealsLinks(ap.city, ap.state);
   const secrets = loadIntegrationSecrets();
 
-  // Executar em paralelo: Clima Open-Meteo + Photon OSM + Overpass + Google Hotels Live
-  // + Fotos Reais Wikipedia/Wikimedia + Enriquecimento IA
+  const hasLocalEditorialPhotos = Boolean(CURATED_GUIDES[ap.code]);
+
+  // Executar em paralelo com timeouts curtos (< 3.6s): Clima Open-Meteo + Photon OSM + Overpass
+  // + Google Hotels Live + Fotos Wikipedia (apenas se não houver galeria editorial local) + Guia IA
   const [weather, osmLive, photonLive, serpHotels, directGoogleHotels, livePhotos, aiGuide] =
     await Promise.all([
       fetchLiveBrazilWeather(ap.code),
@@ -1416,14 +1418,15 @@ export async function buildDestinationCompleteBundle(params: {
         adults: passengers,
         fallbackLink: hotelLinks.bookingUrl,
       }),
-      fetchLiveCityPhotos(ap.city, ap.state),
+      hasLocalEditorialPhotos ? Promise.resolve([]) : fetchLiveCityPhotos(ap.city, ap.state),
       generateAIEnrichedGuideIfNeeded(ap.code, ap.city, ap.state, nights),
     ]);
 
   const baseGuide = CURATED_GUIDES[ap.code] || buildGenericGuideForCity(ap.city, ap.state);
 
   let liveHotels = serpHotels.length > 0 ? serpHotels : directGoogleHotels;
-  if (liveHotels.length === 0 && secrets.geminiApiKey) {
+  // Evita +7s sequenciais de fallback Gemini quando já temos hotéis curados com links oficiais ao vivo
+  if (liveHotels.length === 0 && !CURATED_GUIDES[ap.code] && secrets.geminiApiKey) {
     liveHotels = await fetchGeminiGoogleSearchLiveHotels({
       apiKey: secrets.geminiApiKey,
       model: secrets.geminiModel,
